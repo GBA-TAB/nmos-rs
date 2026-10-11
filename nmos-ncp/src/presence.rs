@@ -51,6 +51,14 @@ impl Presence {
         }
     }
 
+    /// Peaks the caller already collected (linear, per channel): a sample loop that keeps its own
+    /// lock-free peaks hands them over here at report time.
+    pub fn feed_peaks(&mut self, peaks: &[f32]) {
+        for (w, p) in self.window.iter_mut().zip(peaks) {
+            *w = w.max(*p);
+        }
+    }
+
     /// The report: each channel's presence and its peak since the last report (dBFS rounded down,
     /// -128 = silence); the window starts again.
     pub fn report(&mut self, now: Instant) -> (Vec<bool>, Vec<i16>) {
