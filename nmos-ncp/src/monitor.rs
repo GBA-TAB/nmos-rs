@@ -1,0 +1,254 @@
+//! The BCP-008 monitors an application feeds: one per IS-04 receiver (BCP-008-01) or sender
+//! (BCP-008-02), linked to it by its touchpoint, with our per-channel audio presence and peaks
+//! (spec/vendor). The application sets statuses; the monitor keeps the messages, the transition
+//! counters and `overallStatus` (the worst domain status) as BCP-008 asks.
+use serde_json::{Value, json};
+
+use crate::device::{CLASS_AUDIO_RECEIVER_MONITOR, CLASS_AUDIO_SENDER_MONITOR, Ncp, Object};
+
+/// `NcOverallStatus` / `NcStreamStatus` / `NcEssenceStatus` / `NcConnectionStatus` /
+/// `NcTransmissionStatus` / `NcSynchronizationStatus` (NotUsed = Inactive): one scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum Status {
+    Inactive = 0,
+    Healthy = 1,
+    PartiallyHealthy = 2,
+    Unhealthy = 3,
+}
+
+/// `NcLinkStatus`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum LinkStatus {
+    AllUp = 1,
+    SomeDown = 2,
+    AllDown = 3,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Receiver,
+    Sender,
+}
+
+/// A domain of a monitor's status: (value, message, transition counter) property indices at level 4.
+#[derive(Debug, Clone, Copy)]
+pub enum Domain {
+    Link,
+    /// Receiver: connectionStatus; sender: transmissionStatus.
+    Connection,
+    Synchronization,
+    /// Receiver: streamStatus; sender: essenceStatus.
+    Stream,
+}
+
+impl Domain {
+    fn props(self) -> (i64, i64, i64) {
+        match self {
+            Domain::Link => (1, 2, 3),
+            Domain::Connection => (4, 5, 6),
+            Domain::Synchronization => (7, 8, 9),
+            Domain::Stream => (11, 12, 13),
+        }
+    }
+}
+
+/// A counter (`NcCounter`).
+#[derive(Debug, Clone)]
+pub struct Counter {
+    pub name: String,
+    pub value: u64,
+    pub description: String,
+}
+
+/// A monitor in a device; cheap to clone, removed with [`Monitor::remove`].
+#[derive(Clone)]
+pub struct Monitor {
+    ncp: Ncp,
+    pub oid: u64,
+    pub kind: Kind,
+}
+
+impl Ncp {
+    /// A monitor for an IS-04 receiver (`kind` Receiver) or sender, `role` unique in the device
+    /// (e.g. "s03-in"), carrying `channels` audio channels.
+    pub fn add_monitor(&self, kind: Kind, role: &str, resource_id: &str, channels: usize) -> Monitor {
+        let (class, resource_type) = match kind {
+            Kind::Receiver => (CLASS_AUDIO_RECEIVER_MONITOR, "receiver"),
+            Kind::Sender => (CLASS_AUDIO_SENDER_MONITOR, "sender"),
+        };
+        let mut props = std::collections::BTreeMap::new();
+        props.insert((2, 1), json!(true)); // NcWorker.enabled
+        props.insert((3, 1), json!(Status::Inactive as u8)); // overallStatus
+        props.insert((3, 2), Value::Null);
+        props.insert((3, 3), json!(3)); // statusReportingDelay, s
+        for d in [Domain::Link, Domain::Connection, Domain::Synchronization, Domain::Stream] {
+            let (v, m, c) = d.props();
+            let initial = match d {
+                Domain::Link => LinkStatus::AllUp as u8,
+                _ => Status::Inactive as u8,
+            };
+            props.insert((4, v), json!(initial));
+            props.insert((4, m), Value::Null);
+            props.insert((4, c), json!(0));
+        }
+        props.insert((4, 10), Value::Null); // synchronizationSourceId
+        props.insert((4, 14), json!(true)); // autoResetCountersAndMessages
+        props.insert((5, 1), json!(vec![false; channels]));
+        props.insert((5, 2), json!(vec![-128; channels]));
+        props.insert((5, 3), json!(-60.0));
+        props.insert((5, 4), json!(2000));
+        props.insert((5, 5), json!(channels));
+        let o = Object {
+            class_id: class.to_vec(),
+            role: role.to_string(),
+            owner: None,
+            user_label: None,
+            touchpoints: json!([{
+                "contextNamespace": "x-nmos",
+                "resource": { "resourceType": resource_type, "id": resource_id },
+            }]),
+            props,
+            members: Vec::new(),
+            counters: Default::default(),
+        };
+        let oid = self.add_object(o);
+        Monitor { ncp: self.clone(), oid, kind }
+    }
+}
+
+impl Monitor {
+    /// Sets a domain's status (and message); counts a transition into a lesser state than
+    /// Healthy, and updates `overallStatus`.
+    pub fn set_status(&self, domain: Domain, status: Status, message: Option<&str>) {
+        let (v, m, c) = domain.props();
+        let value = match domain {
+            // NcLinkStatus has no Inactive: Inactive and Healthy are AllUp
+            Domain::Link => json!(match status {
+                Status::Inactive | Status::Healthy => LinkStatus::AllUp as u8,
+                Status::PartiallyHealthy => LinkStatus::SomeDown as u8,
+                Status::Unhealthy => LinkStatus::AllDown as u8,
+            }),
+            _ => json!(status as u8),
+        };
+        let before = self.ncp.get_internal(self.oid, (4, v));
+        if self.ncp.set_internal(self.oid, (4, v), value.clone()) {
+            let was_healthy = before.as_ref().and_then(Value::as_u64).is_none_or(|b| b <= 1);
+            if was_healthy && status >= Status::PartiallyHealthy {
+                let n = self.ncp.get_internal(self.oid, (4, c)).and_then(|x| x.as_u64()).unwrap_or(0);
+                self.ncp.set_internal(self.oid, (4, c), json!(n + 1));
+            }
+        }
+        self.ncp.set_internal(self.oid, (4, m), message.map_or(Value::Null, |s| json!(s)));
+        self.update_overall();
+    }
+
+    pub fn set_sync_source(&self, source: Option<&str>) {
+        self.ncp.set_internal(self.oid, (4, 10), source.map_or(Value::Null, |s| json!(s)));
+    }
+
+    /// BCP-008: Inactive while the receiver is not connected / the sender not transmitting,
+    /// else the worst of the domains (a link's AllUp counts as Healthy, NotUsed sync as nothing).
+    fn update_overall(&self) {
+        let get = |i| self.ncp.get_internal(self.oid, (4, i)).and_then(|x| x.as_u64()).unwrap_or(0);
+        let connection = get(4);
+        let overall = if connection == 0 {
+            0
+        } else {
+            [get(1), connection, get(7), get(11)].into_iter().max().unwrap_or(0)
+        };
+        self.ncp.set_internal(self.oid, (3, 1), json!(overall));
+    }
+
+    pub fn set_overall_message(&self, message: Option<&str>) {
+        self.ncp.set_internal(self.oid, (3, 2), message.map_or(Value::Null, |s| json!(s)));
+    }
+
+    /// The per-channel presence and peaks (our extension); notified only when they change.
+    pub fn set_channels(&self, presence: &[bool], peak_db: &[i16]) {
+        self.ncp.set_internal(self.oid, (5, 1), json!(presence));
+        self.ncp.set_internal(self.oid, (5, 2), json!(peak_db));
+        self.ncp.set_internal(self.oid, (5, 5), json!(presence.len()));
+    }
+
+    /// The presence floor (dBFS) and hold (ms) a controller may have set.
+    pub fn presence_settings(&self) -> (f32, u32) {
+        let floor = self.ncp.get_internal(self.oid, (5, 3)).and_then(|v| v.as_f64()).unwrap_or(-60.0) as f32;
+        let hold = self.ncp.get_internal(self.oid, (5, 4)).and_then(|v| v.as_u64()).unwrap_or(2000) as u32;
+        (floor, hold)
+    }
+
+    /// Receiver: lost (`GetLostPacketCounters`, 4m1) or late (4m2) packet counters; sender:
+    /// transmission errors (`GetTransmissionErrorCounters`, 4m1).
+    pub fn set_counters(&self, method_index: i64, counters: &[Counter]) {
+        let list: Vec<Value> = counters
+            .iter()
+            .map(|c| json!({ "name": c.name, "value": c.value, "description": c.description }))
+            .collect();
+        if let Some(o) = self.ncp.inner.lock().unwrap().objects.get_mut(&self.oid) {
+            o.counters.insert((4, method_index), list);
+        }
+    }
+
+    pub fn remove(&self) {
+        self.ncp.remove_object(self.oid);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::device::{DeviceInfo, ROOT_OID};
+
+    fn device() -> Ncp {
+        Ncp::new(DeviceInfo {
+            manufacturer: "GBA".into(),
+            product: "test".into(),
+            product_key: "test".into(),
+            revision: "0".into(),
+            serial: "1".into(),
+            device_name: "dev".into(),
+        })
+    }
+
+    #[test]
+    fn a_monitor_is_found_by_class_and_linked_by_touchpoint() {
+        let d = device();
+        let m = d.add_monitor(Kind::Receiver, "s03-in", "36e0bc11-0d67-58e1-8d7e-41f1a7b4f8ae", 8);
+        let found = d.invoke(ROOT_OID, (2, 4), &json!({ "classId": [1, 2, 2, 1], "includeDerived": true, "recurse": true }));
+        let list = found.value.unwrap();
+        assert_eq!(list.as_array().unwrap().len(), 1);
+        assert_eq!(list[0]["oid"], m.oid);
+        let tp = d.invoke(m.oid, (1, 1), &json!({ "id": { "level": 1, "index": 7 } })).value.unwrap();
+        assert_eq!(tp[0]["contextNamespace"], "x-nmos");
+        assert_eq!(tp[0]["resource"]["resourceType"], "receiver");
+        assert_eq!(tp[0]["resource"]["id"], "36e0bc11-0d67-58e1-8d7e-41f1a7b4f8ae");
+    }
+
+    #[test]
+    fn statuses_counters_and_overall_follow_bcp_008() {
+        let d = device();
+        let m = d.add_monitor(Kind::Receiver, "rx", "id", 2);
+        let get = |p: (i64, i64)| d.invoke(m.oid, (1, 1), &json!({ "id": { "level": p.0, "index": p.1 } })).value.unwrap();
+        assert_eq!(get((3, 1)), json!(0)); // not connected: Inactive
+        m.set_status(Domain::Connection, Status::Healthy, None);
+        m.set_status(Domain::Stream, Status::Healthy, None);
+        assert_eq!(get((3, 1)), json!(1));
+        m.set_status(Domain::Stream, Status::PartiallyHealthy, Some("channel 3 silent"));
+        assert_eq!((get((3, 1)), get((4, 12)), get((4, 13))), (json!(2), json!("channel 3 silent"), json!(1)));
+        m.set_status(Domain::Stream, Status::Unhealthy, None);
+        assert_eq!(get((4, 13)), json!(1)); // worse again, but not from Healthy: no new transition
+        m.set_status(Domain::Link, Status::PartiallyHealthy, Some("eth1 down"));
+        assert_eq!(get((4, 1)), json!(2)); // SomeDown
+        m.set_channels(&[true, false], &[-12, -128]);
+        assert_eq!(get((5, 1)), json!([true, false]));
+        m.set_counters(1, &[Counter { name: "lost".into(), value: 7, description: "sequence gaps".into() }]);
+        assert_eq!(d.invoke(m.oid, (4, 1), &json!({})).value.unwrap()[0]["value"], 7);
+        assert_eq!(d.invoke(m.oid, (4, 3), &json!({})).status, 200); // ResetCountersAndMessages
+        assert_eq!(d.invoke(m.oid, (4, 1), &json!({})).value.unwrap(), json!([]));
+        // a controller sets the presence floor
+        assert_eq!(d.invoke(m.oid, (1, 2), &json!({ "id": { "level": 5, "index": 3 }, "value": -50.0 })).status, 200);
+        assert_eq!(m.presence_settings(), (-50.0, 2000));
+    }
+}

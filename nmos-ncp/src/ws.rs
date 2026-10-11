@@ -1,0 +1,171 @@
+//! The IS-12 transport: one WebSocket per controller session. Commands (messageType 0) get their
+//! responses (1); a subscription (3) replaces the session's set of objects and is answered (4);
+//! property changes of subscribed objects go out as notifications (2); an undecodable message
+//! gets an error (5).
+use std::collections::BTreeSet;
+
+use axum::Router;
+use axum::extract::State;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::response::Response;
+use axum::routing::get;
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::sync::broadcast::error::RecvError;
+
+use crate::device::{Ncp, status};
+
+/// Where the WebSocket is served.
+pub const PATH: &str = "/x-nmos/ncp/v1.0/connect";
+
+/// The IS-04 `Device.controls` entry advertising this device's IS-12 endpoint.
+pub fn control(base_ws: &str) -> Value {
+    json!({ "type": "urn:x-nmos:control:ncp/v1.0", "href": format!("{}{}", base_ws.trim_end_matches('/'), PATH) })
+}
+
+/// The routes to merge into the application's HTTP server.
+pub fn router(ncp: Ncp) -> Router {
+    Router::new().route(PATH, get(upgrade)).with_state(ncp)
+}
+
+async fn upgrade(ws: WebSocketUpgrade, State(ncp): State<Ncp>) -> Response {
+    ws.on_upgrade(move |socket| session(socket, ncp))
+}
+
+/// One message's answer (None: nothing to send back).
+pub fn handle(ncp: &Ncp, text: &str, subscriptions: &mut BTreeSet<u64>) -> Option<Value> {
+    let Ok(msg) = serde_json::from_str::<Value>(text) else {
+        return Some(json!({ "messageType": 5, "status": status::BAD_COMMAND_FORMAT, "errorMessage": "not JSON" }));
+    };
+    match msg["messageType"].as_u64() {
+        Some(0) => {
+            let responses: Vec<Value> = msg["commands"]
+                .as_array()
+                .map(|cmds| {
+                    cmds.iter()
+                        .map(|c| {
+                            let method = (c["methodId"]["level"].as_i64().unwrap_or(0), c["methodId"]["index"].as_i64().unwrap_or(0));
+                            let args = c.get("arguments").cloned().unwrap_or(json!({}));
+                            let result = match c["oid"].as_u64() {
+                                Some(oid) => ncp.invoke(oid, method, &args),
+                                None => crate::device::MethodResult::err(status::BAD_COMMAND_FORMAT, "no oid"),
+                            };
+                            json!({ "handle": c["handle"], "result": result.to_json() })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(json!({ "messageType": 1, "responses": responses }))
+        }
+        Some(3) => {
+            *subscriptions = msg["subscriptions"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
+            Some(json!({ "messageType": 4, "subscriptions": subscriptions.iter().collect::<Vec<_>>() }))
+        }
+        _ => Some(json!({ "messageType": 5, "status": status::BAD_COMMAND_FORMAT, "errorMessage": "unknown messageType" })),
+    }
+}
+
+async fn session(socket: WebSocket, ncp: Ncp) {
+    let (mut tx, mut rx) = socket.split();
+    let mut changes = ncp.subscribe_changes();
+    let mut subscriptions = BTreeSet::new();
+    loop {
+        tokio::select! {
+            m = rx.next() => {
+                let Some(Ok(m)) = m else { break };
+                let text = match m {
+                    Message::Text(t) => t,
+                    Message::Close(_) => break,
+                    _ => continue,
+                };
+                if let Some(answer) = handle(&ncp, &text, &mut subscriptions) {
+                    if tx.send(Message::Text(answer.to_string())).await.is_err() {
+                        break;
+                    }
+                }
+            }
+            c = changes.recv() => {
+                let c = match c {
+                    Ok(c) => c,
+                    Err(RecvError::Lagged(n)) => {
+                        tracing::debug!(n, "IS-12 session fell behind the changes");
+                        continue;
+                    }
+                    Err(RecvError::Closed) => break,
+                };
+                if !subscriptions.contains(&c.oid) {
+                    continue;
+                }
+                let n = json!({ "messageType": 2, "notifications": [{
+                    "oid": c.oid,
+                    "eventId": { "level": 1, "index": 1 },
+                    "eventData": {
+                        "propertyId": { "level": c.property.0, "index": c.property.1 },
+                        "changeType": 0,
+                        "value": c.value,
+                        "sequenceItemIndex": null,
+                    },
+                }]});
+                if tx.send(Message::Text(n.to_string())).await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::device::DeviceInfo;
+    use crate::monitor::{Domain, Kind, Status};
+
+    fn device() -> Ncp {
+        Ncp::new(DeviceInfo {
+            manufacturer: "GBA".into(),
+            product: "test".into(),
+            product_key: "test".into(),
+            revision: "0".into(),
+            serial: "1".into(),
+            device_name: "dev".into(),
+        })
+    }
+
+    #[test]
+    fn commands_and_subscriptions() {
+        let ncp = device();
+        let mut subs = BTreeSet::new();
+        let r = handle(&ncp, r#"{"messageType":0,"commands":[{"handle":7,"oid":1,"methodId":{"level":1,"index":1},"arguments":{"id":{"level":1,"index":5}}}]}"#, &mut subs).unwrap();
+        assert_eq!(r["messageType"], 1);
+        assert_eq!(r["responses"][0]["handle"], 7);
+        assert_eq!(r["responses"][0]["result"], json!({ "status": 200, "value": "root" }));
+        let s = handle(&ncp, r#"{"messageType":3,"subscriptions":[1,4]}"#, &mut subs).unwrap();
+        assert_eq!(s, json!({ "messageType": 4, "subscriptions": [1, 4] }));
+        assert_eq!(handle(&ncp, "nope", &mut subs).unwrap()["messageType"], 5);
+    }
+
+    #[tokio::test]
+    async fn over_a_real_websocket_with_notifications() {
+        let ncp = device();
+        let m = ncp.add_monitor(Kind::Sender, "s00-out", "sender-id", 2);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(axum::serve(listener, router(ncp.clone())).into_future());
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}{PATH}")).await.unwrap();
+        use tokio_tungstenite::tungstenite::Message as T;
+        ws.send(T::Text(json!({ "messageType": 3, "subscriptions": [m.oid] }).to_string())).await.unwrap();
+        let ack: Value = serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(ack["messageType"], 4);
+        m.set_status(Domain::Connection, Status::Healthy, None);
+        // transmissionStatus, then overallStatus
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            let n: Value = serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+            assert_eq!(n["messageType"], 2);
+            let e = &n["notifications"][0]["eventData"];
+            seen.push((e["propertyId"]["level"].as_i64().unwrap(), e["propertyId"]["index"].as_i64().unwrap(), e["value"].clone()));
+        }
+        assert!(seen.contains(&(4, 4, json!(1))));
+        assert!(seen.contains(&(3, 1, json!(1))));
+    }
+}

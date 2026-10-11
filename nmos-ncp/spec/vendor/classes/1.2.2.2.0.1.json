@@ -1,0 +1,87 @@
+{
+  "description": "A sender monitor (BCP-008-02) with per-channel audio signal presence and peak levels",
+  "classId": [
+    1,
+    2,
+    2,
+    2,
+    0,
+    1
+  ],
+  "name": "GbaAudioSenderMonitor",
+  "fixedRole": null,
+  "properties": [
+    {
+      "description": "Per channel: signal above the presence floor within the hold time (BCP-008 vendor extension, mxl-audio-meter docs/METERING.md)",
+      "id": {
+        "level": 5,
+        "index": 1
+      },
+      "name": "channelPresence",
+      "typeName": "NcBoolean",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": true,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "Per channel: sample peak over the last reporting interval, dBFS rounded down; -128 = silence",
+      "id": {
+        "level": 5,
+        "index": 2
+      },
+      "name": "channelPeakDb",
+      "typeName": "NcInt16",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": true,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "The presence floor, dBFS (default -60)",
+      "id": {
+        "level": 5,
+        "index": 3
+      },
+      "name": "presenceFloorDb",
+      "typeName": "NcFloat32",
+      "isReadOnly": false,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "How long a channel stays present after its last peak above the floor, ms (default 2000)",
+      "id": {
+        "level": 5,
+        "index": 4
+      },
+      "name": "presenceHoldMs",
+      "typeName": "NcUint32",
+      "isReadOnly": false,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "Number of audio channels the stream carries",
+      "id": {
+        "level": 5,
+        "index": 5
+      },
+      "name": "channelCount",
+      "typeName": "NcUint16",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    }
+  ],
+  "methods": [],
+  "events": []
+}

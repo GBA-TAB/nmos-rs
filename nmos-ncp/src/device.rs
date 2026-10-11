@@ -1,0 +1,446 @@
+//! An IS-12 device: its objects (the root block, the device and class managers, one monitor per
+//! receiver / sender), the MS-05-02 methods on them, and the property-changed notifications its
+//! sessions subscribe to.
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+use tokio::sync::broadcast;
+
+use crate::classes::{derives_from, registry};
+
+pub const ROOT_OID: u64 = 1;
+pub const DEVICE_MANAGER_OID: u64 = 2;
+pub const CLASS_MANAGER_OID: u64 = 3;
+
+pub const CLASS_BLOCK: &[i64] = &[1, 1];
+pub const CLASS_DEVICE_MANAGER: &[i64] = &[1, 3, 1];
+pub const CLASS_CLASS_MANAGER: &[i64] = &[1, 3, 2];
+pub const CLASS_STATUS_MONITOR: &[i64] = &[1, 2, 2];
+pub const CLASS_RECEIVER_MONITOR: &[i64] = &[1, 2, 2, 1];
+pub const CLASS_SENDER_MONITOR: &[i64] = &[1, 2, 2, 2];
+/// Ours: a monitor with per-channel audio presence and peaks (spec/vendor).
+pub const CLASS_AUDIO_RECEIVER_MONITOR: &[i64] = &[1, 2, 2, 1, 0, 1];
+pub const CLASS_AUDIO_SENDER_MONITOR: &[i64] = &[1, 2, 2, 2, 0, 1];
+
+/// `NcMethodStatus`.
+pub mod status {
+    pub const OK: u16 = 200;
+    pub const BAD_COMMAND_FORMAT: u16 = 400;
+    pub const BAD_OID: u16 = 404;
+    pub const READONLY: u16 = 405;
+    pub const INDEX_OUT_OF_BOUNDS: u16 = 414;
+    pub const PARAMETER_ERROR: u16 = 417;
+    pub const METHOD_NOT_IMPLEMENTED: u16 = 501;
+    pub const PROPERTY_NOT_IMPLEMENTED: u16 = 502;
+}
+
+/// A method's result (`NcMethodResult` and its derivatives).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MethodResult {
+    pub status: u16,
+    pub value: Option<Value>,
+    pub error: Option<String>,
+}
+
+impl MethodResult {
+    pub fn ok(value: Value) -> Self {
+        MethodResult { status: status::OK, value: Some(value), error: None }
+    }
+    pub fn ok_empty() -> Self {
+        MethodResult { status: status::OK, value: None, error: None }
+    }
+    pub fn err(status: u16, msg: impl Into<String>) -> Self {
+        MethodResult { status, value: None, error: Some(msg.into()) }
+    }
+    pub fn to_json(&self) -> Value {
+        let mut v = json!({ "status": self.status });
+        if let Some(x) = &self.value {
+            v["value"] = x.clone();
+        }
+        if let Some(e) = &self.error {
+            v["errorMessage"] = json!(e);
+        }
+        v
+    }
+}
+
+/// A property changed (`PropertyChanged`, event 1e1), for the sessions subscribed to its object.
+#[derive(Debug, Clone)]
+pub struct Change {
+    pub oid: u64,
+    pub property: (i64, i64),
+    pub value: Value,
+}
+
+/// What a device says about itself (NcDeviceManager).
+#[derive(Debug, Clone)]
+pub struct DeviceInfo {
+    pub manufacturer: String,
+    pub product: String,
+    pub product_key: String,
+    pub revision: String,
+    pub serial: String,
+    pub device_name: String,
+}
+
+pub(crate) struct Object {
+    pub class_id: Vec<i64>,
+    pub role: String,
+    pub owner: Option<u64>,
+    pub user_label: Option<String>,
+    pub touchpoints: Value,
+    pub props: BTreeMap<(i64, i64), Value>,
+    /// A block's members, in order.
+    pub members: Vec<u64>,
+    /// A monitor's counter methods' current answers, by method id.
+    pub counters: BTreeMap<(i64, i64), Vec<Value>>,
+}
+
+pub(crate) struct Inner {
+    pub objects: BTreeMap<u64, Object>,
+    next_oid: u64,
+}
+
+/// The device's model, shared by the application (which feeds its monitors) and the control
+/// sessions (which read it). Cheap to clone.
+#[derive(Clone)]
+pub struct Ncp {
+    pub(crate) inner: Arc<Mutex<Inner>>,
+    pub(crate) changes: broadcast::Sender<Change>,
+}
+
+fn obj(class_id: &[i64], role: &str, owner: Option<u64>) -> Object {
+    Object {
+        class_id: class_id.to_vec(),
+        role: role.to_string(),
+        owner,
+        user_label: None,
+        touchpoints: json!([]),
+        props: BTreeMap::new(),
+        members: Vec::new(),
+        counters: BTreeMap::new(),
+    }
+}
+
+impl Ncp {
+    pub fn new(info: DeviceInfo) -> Self {
+        let mut objects = BTreeMap::new();
+        let mut root = obj(CLASS_BLOCK, "root", None);
+        root.members = vec![DEVICE_MANAGER_OID, CLASS_MANAGER_OID];
+        objects.insert(ROOT_OID, root);
+        let mut dm = obj(CLASS_DEVICE_MANAGER, "DeviceManager", Some(ROOT_OID));
+        for (index, v) in [
+            (1, json!("v1.0.0")),
+            (2, json!({ "name": info.manufacturer, "organizationId": null, "website": null })),
+            (
+                3,
+                json!({ "name": info.product, "key": info.product_key, "revisionLevel": info.revision,
+                        "brandName": null, "uuid": null, "description": null }),
+            ),
+            (4, json!(info.serial)),
+            (5, Value::Null),
+            (6, json!(info.device_name)),
+            (7, Value::Null),
+            (8, json!({ "generic": 1, "deviceSpecificDetails": null })),
+            (9, json!(0)),
+            (10, Value::Null),
+        ] {
+            dm.props.insert((3, index), v);
+        }
+        objects.insert(DEVICE_MANAGER_OID, dm);
+        objects.insert(CLASS_MANAGER_OID, obj(CLASS_CLASS_MANAGER, "ClassManager", Some(ROOT_OID)));
+        let (changes, _) = broadcast::channel(1024);
+        Ncp { inner: Arc::new(Mutex::new(Inner { objects, next_oid: 4 })), changes }
+    }
+
+    pub fn subscribe_changes(&self) -> broadcast::Receiver<Change> {
+        self.changes.subscribe()
+    }
+
+    /// Adds an object to the root block; returns its oid.
+    pub(crate) fn add_object(&self, mut o: Object) -> u64 {
+        let mut g = self.inner.lock().unwrap();
+        let oid = g.next_oid;
+        g.next_oid += 1;
+        o.owner = Some(ROOT_OID);
+        g.objects.insert(oid, o);
+        g.objects.get_mut(&ROOT_OID).unwrap().members.push(oid);
+        drop(g);
+        self.changed(ROOT_OID, (2, 2));
+        oid
+    }
+
+    /// Removes an object from the root block.
+    pub fn remove_object(&self, oid: u64) {
+        let mut g = self.inner.lock().unwrap();
+        if g.objects.remove(&oid).is_none() {
+            return;
+        }
+        g.objects.get_mut(&ROOT_OID).unwrap().members.retain(|m| *m != oid);
+        drop(g);
+        self.changed(ROOT_OID, (2, 2));
+    }
+
+    /// Notifies a property's current value to the sessions subscribed to its object.
+    pub(crate) fn changed(&self, oid: u64, property: (i64, i64)) {
+        let g = self.inner.lock().unwrap();
+        let value = get_property(&g, oid, property).value.unwrap_or(Value::Null);
+        drop(g);
+        let _ = self.changes.send(Change { oid, property, value });
+    }
+
+    /// Sets a property from the application's side; notifies only a real change.
+    pub(crate) fn set_internal(&self, oid: u64, property: (i64, i64), value: Value) -> bool {
+        let mut g = self.inner.lock().unwrap();
+        let Some(o) = g.objects.get_mut(&oid) else { return false };
+        if o.props.get(&property) == Some(&value) {
+            return false;
+        }
+        o.props.insert(property, value.clone());
+        drop(g);
+        let _ = self.changes.send(Change { oid, property, value });
+        true
+    }
+
+    pub(crate) fn get_internal(&self, oid: u64, property: (i64, i64)) -> Option<Value> {
+        self.inner.lock().unwrap().objects.get(&oid)?.props.get(&property).cloned()
+    }
+
+    /// Invokes a method (`oid`, `methodId`, `arguments`): the IS-12 command.
+    pub fn invoke(&self, oid: u64, method: (i64, i64), args: &Value) -> MethodResult {
+        let mut g = self.inner.lock().unwrap();
+        let Some(class_id) = g.objects.get(&oid).map(|o| o.class_id.clone()) else {
+            return MethodResult::err(status::BAD_OID, format!("no object {oid}"));
+        };
+        let r = registry();
+        if r.method(&class_id, method.0, method.1).is_none() {
+            return MethodResult::err(status::METHOD_NOT_IMPLEMENTED, format!("no method {}m{}", method.0, method.1));
+        }
+        let id = |v: &Value| -> Option<(i64, i64)> { Some((v["level"].as_i64()?, v["index"].as_i64()?)) };
+        match method {
+            // NcObject
+            (1, 1) => match id(&args["id"]) {
+                Some(p) => get_property(&g, oid, p),
+                None => MethodResult::err(status::PARAMETER_ERROR, "Get: no property id"),
+            },
+            (1, 2) => {
+                let Some(p) = id(&args["id"]) else { return MethodResult::err(status::PARAMETER_ERROR, "Set: no property id") };
+                let res = set_property(&mut g, oid, p, args["value"].clone());
+                drop(g);
+                if res.status == status::OK {
+                    self.changed(oid, p);
+                }
+                res
+            }
+            (1, 3) | (1, 7) => {
+                let Some(p) = id(&args["id"]) else { return MethodResult::err(status::PARAMETER_ERROR, "no property id") };
+                let v = get_property(&g, oid, p);
+                if v.status != status::OK {
+                    return v;
+                }
+                let Some(list) = v.value.as_ref().and_then(|x| x.as_array()) else {
+                    return MethodResult::err(status::PARAMETER_ERROR, "not a sequence property");
+                };
+                if method == (1, 7) {
+                    return MethodResult::ok(json!(list.len()));
+                }
+                match args["index"].as_u64().and_then(|i| list.get(i as usize)) {
+                    Some(item) => MethodResult::ok(item.clone()),
+                    None => MethodResult::err(status::INDEX_OUT_OF_BOUNDS, "no such index"),
+                }
+            }
+            (1, 4) | (1, 5) | (1, 6) => MethodResult::err(status::READONLY, "this device's sequences are read only"),
+            // NcBlock
+            (2, 1) => MethodResult::ok(json!(members(&g, oid, args["recurse"].as_bool().unwrap_or(false)))),
+            (2, 2) => {
+                let path: Vec<String> = args["path"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                let mut at = oid;
+                for (i, role) in path.iter().enumerate() {
+                    let found = g.objects.get(&at).and_then(|b| b.members.iter().find(|m| g.objects.get(m).is_some_and(|o| &o.role == role)).copied());
+                    match found {
+                        Some(m) if i + 1 == path.len() => return MethodResult::ok(json!([descriptor(&g, m)])),
+                        Some(m) => at = m,
+                        None => return MethodResult::ok(json!([])),
+                    }
+                }
+                MethodResult::ok(json!([]))
+            }
+            (2, 3) => {
+                let role = args["role"].as_str().unwrap_or("");
+                let case = args["caseSensitive"].as_bool().unwrap_or(false);
+                let whole = args["matchWholeString"].as_bool().unwrap_or(false);
+                let recurse = args["recurse"].as_bool().unwrap_or(false);
+                let matches = |r: &str| {
+                    let (a, b) = if case { (r.to_string(), role.to_string()) } else { (r.to_lowercase(), role.to_lowercase()) };
+                    if whole { a == b } else { a.contains(&b) }
+                };
+                let found: Vec<Value> = members(&g, oid, recurse).into_iter().filter(|d| d["role"].as_str().is_some_and(matches)).collect();
+                MethodResult::ok(json!(found))
+            }
+            (2, 4) => {
+                let Ok(cid) = serde_json::from_value::<Vec<i64>>(args["classId"].clone()) else {
+                    return MethodResult::err(status::PARAMETER_ERROR, "FindMembersByClassId: no classId");
+                };
+                let derived = args["includeDerived"].as_bool().unwrap_or(false);
+                let recurse = args["recurse"].as_bool().unwrap_or(false);
+                let found: Vec<Value> = members(&g, oid, recurse)
+                    .into_iter()
+                    .filter(|d| {
+                        let c: Vec<i64> = serde_json::from_value(d["classId"].clone()).unwrap_or_default();
+                        if derived { derives_from(&c, &cid) } else { c == cid }
+                    })
+                    .collect();
+                MethodResult::ok(json!(found))
+            }
+            // NcClassManager
+            (3, 1) if oid == CLASS_MANAGER_OID => {
+                let Ok(cid) = serde_json::from_value::<Vec<i64>>(args["classId"].clone()) else {
+                    return MethodResult::err(status::PARAMETER_ERROR, "GetControlClass: no classId");
+                };
+                match r.class_descriptor(&cid, args["includeInherited"].as_bool().unwrap_or(false)) {
+                    Some(d) => MethodResult::ok(d),
+                    None => MethodResult::err(status::PARAMETER_ERROR, format!("no class {cid:?}")),
+                }
+            }
+            (3, 2) if oid == CLASS_MANAGER_OID => {
+                let name = args["name"].as_str().unwrap_or("");
+                match r.datatype_descriptor(name, args["includeInherited"].as_bool().unwrap_or(false)) {
+                    Some(d) => MethodResult::ok(d),
+                    None => MethodResult::err(status::PARAMETER_ERROR, format!("no datatype {name}")),
+                }
+            }
+            // the monitors' counters and reset (methods at level 4)
+            (4, _) if derives_from(&class_id, CLASS_STATUS_MONITOR) => {
+                let name = r.method(&class_id, 4, method.1).and_then(|m| m["name"].as_str()).unwrap_or("").to_string();
+                let o = g.objects.get_mut(&oid).unwrap();
+                if name == "ResetCountersAndMessages" {
+                    o.counters.clear();
+                    for idx in [2, 3, 5, 6, 8, 9, 12, 13] {
+                        let p = (4, idx);
+                        if o.props.contains_key(&p) {
+                            let empty = if [3, 6, 9, 13].contains(&idx) { json!(0) } else { Value::Null };
+                            o.props.insert(p, empty);
+                        }
+                    }
+                    drop(g);
+                    for idx in [2, 3, 5, 6, 8, 9, 12, 13] {
+                        self.changed(oid, (4, idx));
+                    }
+                    MethodResult::ok_empty()
+                } else {
+                    MethodResult::ok(json!(o.counters.get(&method).cloned().unwrap_or_default()))
+                }
+            }
+            _ => MethodResult::err(status::METHOD_NOT_IMPLEMENTED, format!("method {}m{} is not implemented", method.0, method.1)),
+        }
+    }
+}
+
+fn descriptor(g: &Inner, oid: u64) -> Value {
+    let o = &g.objects[&oid];
+    json!({
+        "description": o.role, "role": o.role, "oid": oid, "constantOid": true,
+        "classId": o.class_id, "userLabel": o.user_label, "owner": o.owner,
+    })
+}
+
+fn members(g: &Inner, oid: u64, recurse: bool) -> Vec<Value> {
+    let mut out = Vec::new();
+    if let Some(b) = g.objects.get(&oid) {
+        for m in &b.members {
+            if !g.objects.contains_key(m) {
+                continue;
+            }
+            out.push(descriptor(g, *m));
+            if recurse && derives_from(&g.objects[m].class_id, CLASS_BLOCK) {
+                out.extend(members(g, *m, true));
+            }
+        }
+    }
+    out
+}
+
+fn get_property(g: &Inner, oid: u64, p: (i64, i64)) -> MethodResult {
+    let Some(o) = g.objects.get(&oid) else { return MethodResult::err(status::BAD_OID, format!("no object {oid}")) };
+    let r = registry();
+    let v = match p {
+        (1, 1) => json!(o.class_id),
+        (1, 2) => json!(oid),
+        (1, 3) => json!(true),
+        (1, 4) => json!(o.owner),
+        (1, 5) => json!(o.role),
+        (1, 6) => json!(o.user_label),
+        (1, 7) => o.touchpoints.clone(),
+        (1, 8) => json!([]),
+        (2, 1) if derives_from(&o.class_id, CLASS_BLOCK) => json!(true),
+        (2, 2) if derives_from(&o.class_id, CLASS_BLOCK) => json!(members(g, oid, false)),
+        (3, 1) if oid == CLASS_MANAGER_OID => json!(r.classes().cloned().collect::<Vec<_>>()),
+        (3, 2) if oid == CLASS_MANAGER_OID => json!(r.datatypes().cloned().collect::<Vec<_>>()),
+        _ => match o.props.get(&p) {
+            Some(v) => v.clone(),
+            None if r.property(&o.class_id, p.0, p.1).is_some() => Value::Null,
+            None => return MethodResult::err(status::PROPERTY_NOT_IMPLEMENTED, format!("no property {}p{}", p.0, p.1)),
+        },
+    };
+    MethodResult::ok(v)
+}
+
+fn set_property(g: &mut Inner, oid: u64, p: (i64, i64), value: Value) -> MethodResult {
+    let Some(class_id) = g.objects.get(&oid).map(|o| o.class_id.clone()) else {
+        return MethodResult::err(status::BAD_OID, format!("no object {oid}"));
+    };
+    let Some(desc) = registry().property(&class_id, p.0, p.1) else {
+        return MethodResult::err(status::PROPERTY_NOT_IMPLEMENTED, format!("no property {}p{}", p.0, p.1));
+    };
+    if desc["isReadOnly"].as_bool().unwrap_or(true) {
+        return MethodResult::err(status::READONLY, format!("{} is read only", desc["name"].as_str().unwrap_or("?")));
+    }
+    let o = g.objects.get_mut(&oid).unwrap();
+    if p == (1, 6) {
+        o.user_label = value.as_str().map(str::to_string);
+    } else {
+        o.props.insert(p, value);
+    }
+    MethodResult::ok_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device() -> Ncp {
+        Ncp::new(DeviceInfo {
+            manufacturer: "GBA".into(),
+            product: "test".into(),
+            product_key: "test".into(),
+            revision: "0".into(),
+            serial: "1".into(),
+            device_name: "dev".into(),
+        })
+    }
+
+    #[test]
+    fn the_root_lists_the_managers_and_the_class_manager_answers() {
+        let d = device();
+        let m = d.invoke(ROOT_OID, (2, 1), &json!({ "recurse": true }));
+        assert_eq!(m.status, 200);
+        let roles: Vec<&str> = m.value.as_ref().unwrap().as_array().unwrap().iter().map(|x| x["role"].as_str().unwrap()).collect();
+        assert_eq!(roles, ["DeviceManager", "ClassManager"]);
+        let c = d.invoke(CLASS_MANAGER_OID, (3, 1), &json!({ "classId": [1, 2, 2, 1], "includeInherited": true }));
+        assert_eq!(c.value.unwrap()["name"], "NcReceiverMonitor");
+        assert_eq!(d.invoke(ROOT_OID, (1, 1), &json!({ "id": { "level": 1, "index": 1 } })).value, Some(json!([1, 1])));
+        assert_eq!(d.invoke(DEVICE_MANAGER_OID, (1, 1), &json!({ "id": { "level": 3, "index": 6 } })).value, Some(json!("dev")));
+    }
+
+    #[test]
+    fn errors_follow_ncmethodstatus() {
+        let d = device();
+        assert_eq!(d.invoke(99, (1, 1), &json!({})).status, status::BAD_OID);
+        assert_eq!(d.invoke(ROOT_OID, (9, 9), &json!({})).status, status::METHOD_NOT_IMPLEMENTED);
+        assert_eq!(d.invoke(ROOT_OID, (1, 1), &json!({ "id": { "level": 7, "index": 1 } })).status, status::PROPERTY_NOT_IMPLEMENTED);
+        assert_eq!(d.invoke(ROOT_OID, (1, 2), &json!({ "id": { "level": 1, "index": 5 }, "value": "x" })).status, status::READONLY);
+        assert_eq!(d.invoke(ROOT_OID, (1, 2), &json!({ "id": { "level": 1, "index": 6 }, "value": "My block" })).status, 200);
+        assert_eq!(d.invoke(ROOT_OID, (1, 1), &json!({ "id": { "level": 1, "index": 6 } })).value, Some(json!("My block")));
+    }
+}
