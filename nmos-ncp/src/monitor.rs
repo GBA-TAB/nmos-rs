@@ -196,6 +196,46 @@ impl Monitor {
     }
 }
 
+/// A monitor's channels on a reporting tick: presence each report, the peaks (the maximum since
+/// they were last published) every `every`-th - presence flips rarely, levels change all the
+/// time, and every change is a notification to each subscriber. Follows a change of the channel
+/// count and the presence settings a controller sets on the monitor.
+pub struct ChannelReporter {
+    presence: crate::Presence,
+    acc: Vec<i16>,
+    shown: Vec<i16>,
+    reports: u32,
+    every: u32,
+}
+
+impl ChannelReporter {
+    pub fn new(channels: usize, every: u32) -> Self {
+        ChannelReporter { presence: crate::Presence::new(channels), acc: vec![-128; channels], shown: vec![-128; channels], reports: 0, every: every.max(1) }
+    }
+
+    /// `peaks`: each channel's linear peak since the last report. Returns the presence.
+    pub fn report(&mut self, monitor: &Monitor, peaks: &[f32], now: std::time::Instant) -> Vec<bool> {
+        let channels = peaks.len();
+        if self.presence.channels() != channels {
+            *self = ChannelReporter::new(channels, self.every);
+        }
+        let (floor, hold) = monitor.presence_settings();
+        self.presence.set(floor, hold);
+        self.presence.feed_peaks(peaks);
+        let (present, db) = self.presence.report(now);
+        for (a, p) in self.acc.iter_mut().zip(&db) {
+            *a = (*a).max(*p);
+        }
+        self.reports += 1;
+        if self.reports >= self.every {
+            self.shown = std::mem::replace(&mut self.acc, vec![-128; channels]);
+            self.reports = 0;
+        }
+        monitor.set_channels(&present, &self.shown);
+        present
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,5 +290,22 @@ mod tests {
         // a controller sets the presence floor
         assert_eq!(d.invoke(m.oid, (1, 2), &json!({ "id": { "level": 5, "index": 3 }, "value": -50.0 })).status, 200);
         assert_eq!(m.presence_settings(), (-50.0, 2000));
+    }
+
+    #[test]
+    fn the_channel_reporter_publishes_presence_each_time_and_peaks_every_nth() {
+        let d = device();
+        let m = d.add_monitor(Kind::Sender, "tx", "id", 2);
+        let get = |p: (i64, i64)| d.invoke(m.oid, (1, 1), &json!({ "id": { "level": p.0, "index": p.1 } })).value.unwrap();
+        let mut r = ChannelReporter::new(2, 2);
+        let t = std::time::Instant::now();
+        r.report(&m, &[0.5, 0.0], t);
+        assert_eq!(get((5, 1)), json!([true, false]));
+        assert_eq!(get((5, 2)), json!([-128, -128])); // not yet
+        r.report(&m, &[0.1, 0.0], t);
+        assert_eq!(get((5, 2)), json!([-7, -128])); // the max of the two
+        // a third channel appears
+        r.report(&m, &[0.5, 0.5, 0.5], t);
+        assert_eq!(get((5, 5)), json!(3));
     }
 }
