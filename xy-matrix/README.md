@@ -92,3 +92,43 @@ if let Outcome::Applied(d) = &out { if !d.is_empty() { engine.make_live(&matrix)
   the budget, the namespace by media function, `affinity` and `move_impact` on a caspar-like
   set of pods;
 - the protocol's messages.
+
+## The web component
+
+`web/xy-matrix.js`, also available as `xy_matrix::WEB_COMPONENT`, is `<xy-matrix>`: the grid for
+pages without a framework. A node serves it next to its socket (the listen gateway: `/xy/xy-matrix.js`
+and the page `/xy`), so a page always gets the version that speaks its protocol.
+
+```html
+<xy-matrix src="ws://host/api/v1/xy?who=me" me="facility:me" meters></xy-matrix>
+<script src="xy/xy-matrix.js"></script>
+```
+
+Without `src`, it sends through the page: it emits `xy-send` events, and the page passes the
+node's messages back with `el.receive(msg)`.
+
+**What it does**, following the doc's frontend section:
+- **Cells** show their state: on; a gain bar on `sum` columns (none at 0 dB); muted (×); a pulse
+  while momentary; pending (dashed); locked (amber, padlock); set by someone else (a dot in the
+  owner's colour); covered by a rule (`exclude_self`, an exclusive row: dimmed); a loop or a refusal
+  (red).
+- **Headers** show each row's signal dot and level meters (`meters`).
+- **Mouse:** a click toggles (in lock mode it locks or unlocks). A drag paints one row onto a range
+  of columns; Shift-drag paints a diagonal.
+- **Keyboard:** arrows move, Space toggles, `+` and `-` change the gain, Enter emits `xy-open`
+  with the child matrix.
+- **Filter:** by name or id, and "active only".
+- **Lists:** a header opens its list beside the grid: what feeds this destination, or where this
+  source goes, with each point's owner and provenance.
+- **Replies:** a loop warning offers "Apply anyway" (it sends the confirm token). A refusal names
+  its reason.
+- **Version gaps:** a missing version subscribes again.
+
+**Scale:** the grid is drawn on a canvas, only the visible part, from points indexed by row. Below
+6 px a cell, blocks are drawn with how many points they hold. Measured in headless Chromium,
+4096 × 4096 with 50 000 points: 2.7 ms the slowest frame while scrolling, 2.6 ms zoomed out.
+
+**Not yet:**
+- folding groups (a stereo pair as one row);
+- server-side windows: a view subscription needs the total counts, which the protocol does not
+  carry yet.

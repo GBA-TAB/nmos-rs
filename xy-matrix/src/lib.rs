@@ -45,3 +45,8 @@ pub use cluster::{Affinity, MoveImpact, affinity, move_impact};
 pub use graph::{Graph, qualify};
 pub use model::{Budget, Column, ColumnKind, Common, Edge, LoopPolicy, Matrix, Mode, ParentRef, Phase, Placement, Point, PointRef, PointState, Row, Rules, Scope, matches};
 pub use protocol::{ClientMsg, NodeMsg, Reply};
+
+/// The `<xy-matrix>` web component (`web/xy-matrix.js`): the grid for pages without a framework.
+/// A node serves it (e.g. at `xy/xy-matrix.js`) so a page gets the version that speaks its
+/// protocol.
+pub const WEB_COMPONENT: &str = include_str!("../web/xy-matrix.js");
