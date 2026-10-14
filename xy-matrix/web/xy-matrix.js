@@ -64,7 +64,7 @@ const key = (r, c) => r + '\u0000' + c;
 const matches = (pattern, id) => pattern.endsWith('*') ? id.startsWith(pattern.slice(0, -1)) : pattern === id;
 
 class XyMatrix extends HTMLElement {
-  static get observedAttributes() { return ['src', 'lock-mode', 'cell']; }
+  static get observedAttributes() { return ['src', 'matrix', 'lock-mode', 'cell']; }
 
   constructor() {
     super();
@@ -117,6 +117,9 @@ class XyMatrix extends HTMLElement {
 
   attributeChangedCallback(name, _, v) {
     if (name === 'src' && this.isConnected && v) this.connect(v);
+    // another matrix on the same socket: subscribe to it (its snapshot replaces the grid)
+    if (name === 'matrix' && _ !== v && this.ws && this.ws.readyState === 1) this.subscribe();
+    if (name === 'matrix' && _ !== v && !this.ws && this.m) this.subscribe();
     if (name === 'lock-mode') this.lockMode = v !== null;
     if (name === 'cell' && v) { this.cellPx = Math.max(2, +v || 22); this.layout(); }
   }
