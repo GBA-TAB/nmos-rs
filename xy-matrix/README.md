@@ -1,0 +1,79 @@
+# xy-matrix
+
+The XY model as code: one matrix schema for every place where someone decides what goes where.
+That covers the facility router, a pod's channel maps and mixes, the intercom, a remote listener,
+and a Mac at home. The design is Intercom `docs/xy-model.md`; this crate is its step 2.
+
+The crate keeps no state and does no I/O. A node does three things itself:
+- it holds its matrices;
+- it serves the protocol on its own WebSocket;
+- it makes an applied change live through its own engine.
+
+## What it gives
+
+| Item | What it is |
+|---|---|
+| `Matrix`, `Row`, `Column`, `Point`, `Edge`, `Rules` | The wire form (JSON). An empty or default field is left out. `gain_db` is a number, `null` (unity) or `"-inf"` (muted but kept). |
+| `Matrix::apply(&Set, &Actor, Context)` | A change, applied whole or not at all. The result is `Applied(Delta)`, `Warn { path, confirm_token }` or `Refused(Refusal)`. |
+| `Matrix::recall(&Salvo, ...)` | A salvo's points, applied as one change. Each point's provenance names the salvo. |
+| `upsert_row` / `remove_row`, `upsert_column` / `remove_column` | Changes to the node's own definition, each as a `Delta`. |
+| `Matrix::apply_delta` | The subscriber's side. A missing version returns a `Gap`: ask for a new snapshot. |
+| `Matrix::window(&View)`, `Matrix::delta_for` | The part of a matrix a grid shows, and the deltas cut to that part. |
+| `Graph` | The audio graph. `add_matrix` adds a matrix's part; `link` joins the levels; `cycle_with(from, to)` gives the path a new edge would close. |
+| `ClientMsg`, `NodeMsg`, `Reply` | The protocol's messages, tagged by `type`. |
+
+## How a `set` is checked
+
+The checks run in this order. The first one that fails refuses the whole set, and the matrix does
+not change.
+
+1. **`if_version`:** it must match the matrix's version (`version`).
+2. **The actor's level:** it must be the matrix's scope or a level above it (`level`). A level
+   below sends a request instead.
+3. **Each point:**
+   - its row and column must exist (`unknown`);
+   - a fixed column or a fixed point is never changed over the protocol (`fixed`);
+   - a locked point changes only for its owner's level or a level above it (`locked`); the
+     owner's level is `facility:`, `pod:` or `user:`, and `role:`, `key:` and `auto` work at the
+     matrix's own level;
+   - a protected row is never switched off or muted (`rule:no_mute`);
+   - a row and a column with the same `owner` never meet when `exclude_self` is on
+     (`rule:exclude_self`, mix-minus);
+   - a gain must stay at or above the floor (`rule:min_gain_db`) and within the owner's range
+     (`rule:gain_range`); an admin may go beyond the range;
+   - map channel pairs must fit the row's and the column's channel counts (`channels`).
+4. **What a point displaces.**
+   - `select` and `map` columns take one row each.
+   - A `sum` column clears the other rows when an exclusive row is on (either way round).
+   - A `sum` column keeps one row per `exclusive_in_column` pattern.
+   - A displaced point is checked like a changed one: its lock, `fixed`, `no_mute`.
+5. **`max_points`** per column (`rule:max_points`).
+6. **Loops.** The check builds a graph from three sources: the context's graph (the rest of the
+   facility, qualified by `ns`), the internal edges that are tapped, and the existing points. It
+   then adds the set's new points one at a time.
+   - A point that closes a cycle gives a `Warn` with the path and a token.
+   - Sending the same set again with that token applies it, and the point is marked `loop`.
+   - The token is tied to the same change at the same version.
+   - With `loop_policy: refuse`, the set is refused with `loop` and the path.
+
+An applied change gives the matrix exactly one new version. A set that changes nothing returns an
+empty delta and keeps the version.
+
+## Use
+
+```rust
+let out = matrix.apply(&set, &Actor::new("facility:router", Scope::Facility), Context { graph: Some(&facility_graph), ns: Some("caspar-listen") });
+let reply = NodeMsg::Reply(Reply::new(&set.id, &out));
+if let Outcome::Applied(d) = &out { if !d.is_empty() { engine.make_live(&matrix); broadcast(NodeMsg::Delta(d.clone())); } }
+```
+
+## Tests
+
+`cargo test -p xy-matrix` covers:
+- select, sum and map columns;
+- the exclusive rules, `exclude_self`, locks and levels, `fixed`, gains, `no_mute`, `max_points`;
+- loops: the Mac case of the doc, with a tapped and an untapped return, a refusing matrix, and a
+  set that closes a loop within itself;
+- salvos, deltas and gaps, `if_version`, windows;
+- the doc's JSON example, which reads in and writes back unchanged;
+- the protocol's messages.
