@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::graph::{Graph, qualify};
-use crate::model::{Column, ColumnKind, LoopPolicy, Matrix, Mode, Point, PointRef, PointState, Row, Scope, matches};
+use crate::model::{Column, ColumnKind, LoopPolicy, Matrix, Mode, Phase, Placement, Point, PointRef, PointState, Row, Scope, matches};
 
 /// Who is changing a matrix.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,7 +106,9 @@ pub enum Outcome {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Refusal {
-    /// `locked`, `loop`, `rule:<name>`, `fixed`, `level`, `version`, `unknown`, `channels`.
+    /// `locked`, `loop`, `rule:<name>`, `fixed`, `level`, `version`, `unknown`, `channels`,
+    /// `domain` (a post-RX map across MXL domains), `unavailable` (the pod is away: only the
+    /// facility may stage changes), `gone` (the pod was deleted).
     pub reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<PointRef>,
@@ -136,11 +138,15 @@ pub struct Delta {
     pub removed_rows: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removed_columns: Vec<String>,
+    /// The pod moved, stopped or came back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub placement: Option<Box<Placement>>,
 }
 
 impl Delta {
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+        self.placement.is_none()
+            && self.rows.is_empty()
             && self.columns.is_empty()
             && self.points.is_empty()
             && self.removed.is_empty()
@@ -185,6 +191,14 @@ impl Matrix {
         if actor.level < self.scope {
             return refuse("level", None);
         }
+        // a pod that is away: the facility stages its changes (pending until the pod is back,
+        // the router holds them as desired state); nobody else changes what is not running
+        let staged = match self.placement.as_ref().map(|p| p.phase) {
+            None | Some(Phase::Running) => false,
+            Some(Phase::Gone) => return refuse("gone", None),
+            Some(_) if actor.level == Scope::Facility => true,
+            Some(_) => return refuse("unavailable", None),
+        };
         let mut pts = self.points.clone();
         let mut fresh: Vec<PointRef> = Vec::new();
         for sp in &set.points {
@@ -224,6 +238,15 @@ impl Matrix {
                 if let Some([lo, hi]) = self.rules.gain_range {
                     if !actor.admin && g != f64::NEG_INFINITY && !(lo..=hi).contains(&g) {
                         return refuse("rule:gain_range", Some(at));
+                    }
+                }
+            }
+            // a post-RX map reads shared memory: only within one MXL domain (across hosts the
+            // router routes a network leg instead)
+            if col.kind == ColumnKind::Map {
+                if let (Some(a), Some(b)) = (self.domain_of(&row.common), self.domain_of(&col.common)) {
+                    if a != b {
+                        return refuse("domain", Some(at));
                     }
                 }
             }
@@ -273,7 +296,7 @@ impl Matrix {
                 owner: actor.owner.clone(),
                 locked: sp.locked.or(before.as_ref().map(|b| b.locked)).unwrap_or(false),
                 provenance: sp.provenance.clone().unwrap_or_else(|| format!("set by {}", actor.owner)),
-                state: PointState::Ok,
+                state: if staged { PointState::Pending } else { PointState::Ok },
             };
             match old {
                 Some(i) => pts[i] = point,
@@ -286,6 +309,15 @@ impl Matrix {
                 if pts.iter().filter(|p| p.col == sp.col).count() > max as usize {
                     return refuse("rule:max_points", Some(at));
                 }
+            }
+        }
+
+        // the budget: what the pod was given (a change that lowers the cost always passes, so a
+        // pod over a lowered budget can still be brought back under it)
+        if let Some(b) = &self.rules.budget {
+            let (now, after) = (self.cost_of(&self.points), self.cost_of(&pts));
+            if after > b.capacity + 1e-9 && after > now {
+                return refuse("rule:budget", None);
             }
         }
 
@@ -337,6 +369,24 @@ impl Matrix {
             .collect();
         let set = Set { id: format!("salvo:{}", salvo.name), matrix: self.matrix.clone(), points, if_version: None, confirm };
         self.apply(&set, actor, ctx)
+    }
+
+    /// The cluster's side: the pod moved, stopped or came back (from the operator's MediaFunction
+    /// status). Back to running, the staged points are made live by the pod and turn `ok`.
+    pub fn set_placement(&mut self, placement: Placement) -> Delta {
+        if self.placement.as_ref() == Some(&placement) {
+            return Delta { matrix: self.matrix.clone(), version: self.version, ..Delta::default() };
+        }
+        let back = placement.phase == Phase::Running && self.placement.as_ref().is_some_and(|p| p.phase != Phase::Running);
+        let mut points = Vec::new();
+        if back {
+            for p in self.points.iter_mut().filter(|p| p.state == PointState::Pending) {
+                p.state = PointState::Ok;
+                points.push(p.clone());
+            }
+        }
+        self.placement = Some(placement.clone());
+        self.bump(Delta { placement: Some(Box::new(placement)), points, ..Delta::default() })
     }
 
     /// The node adds or changes a row (its definition, not the protocol).
@@ -411,6 +461,9 @@ impl Matrix {
                 Some(x) => *x = p.clone(),
                 None => self.points.push(p.clone()),
             }
+        }
+        if let Some(p) = &d.placement {
+            self.placement = Some((**p).clone());
         }
         self.version = d.version;
         Ok(())

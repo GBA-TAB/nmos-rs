@@ -21,6 +21,10 @@ The crate keeps no state and does no I/O. A node does three things itself:
 | `Matrix::window(&View)`, `Matrix::delta_for` | The part of a matrix a grid shows, and the deltas cut to that part. |
 | `Graph` | The audio graph. `add_matrix` adds a matrix's part; `link` joins the levels; `cycle_with(from, to)` gives the path a new edge would close. |
 | `ClientMsg`, `NodeMsg`, `Reply` | The protocol's messages, tagged by `type`. |
+| `Placement`, `Phase` | Where a pod's matrix runs: its media function (the identity that survives a repod), pod, node, MXL domain, and its lifecycle (`running`, `pending`, `moving`, `suspended`, `gone`). `Matrix::set_placement` is the cluster's side and returns a `Delta`. |
+| `Budget`, `Matrix::load` | What the pod may spend on its points (its CPU, from the pod definition), with each kind of point's price; `load` gives `(cost, capacity)`. |
+| `Matrix::ns` | How the matrix's ids are qualified in the facility graph: its media function, never its pod name or host. |
+| `affinity`, `move_impact` | The cluster's questions: which functions exchange how much audio (what to co-locate), and what moving one to another MXL domain breaks or joins. |
 
 ## How a `set` is checked
 
@@ -30,7 +34,10 @@ not change.
 1. **`if_version`:** it must match the matrix's version (`version`).
 2. **The actor's level:** it must be the matrix's scope or a level above it (`level`). A level
    below sends a request instead.
-3. **Each point:**
+3. **The pod's phase:** a deleted pod takes nothing (`gone`). A pod that is not running (pending,
+   moving, suspended) takes only the facility's changes, staged as `pending` until the pod is
+   back (`unavailable` for anyone else).
+4. **Each point:**
    - its row and column must exist (`unknown`);
    - a fixed column or a fixed point is never changed over the protocol (`fixed`);
    - a locked point changes only for its owner's level or a level above it (`locked`); the
@@ -41,14 +48,19 @@ not change.
      (`rule:exclude_self`, mix-minus);
    - a gain must stay at or above the floor (`rule:min_gain_db`) and within the owner's range
      (`rule:gain_range`); an admin may go beyond the range;
-   - map channel pairs must fit the row's and the column's channel counts (`channels`).
-4. **What a point displaces.**
+   - map channel pairs must fit the row's and the column's channel counts (`channels`);
+   - a `map` point (post-RX, shared memory) must stay within one MXL domain (`domain`): the row's
+     own domain, else the matrix's. A `select` may cross domains (a receiver with a network leg).
+5. **What a point displaces.**
    - `select` and `map` columns take one row each.
    - A `sum` column clears the other rows when an exclusive row is on (either way round).
    - A `sum` column keeps one row per `exclusive_in_column` pattern.
    - A displaced point is checked like a changed one: its lock, `fixed`, `no_mute`.
-5. **`max_points`** per column (`rule:max_points`).
-6. **Loops.** The check builds a graph from three sources: the context's graph (the rest of the
+6. **`max_points`** per column (`rule:max_points`).
+7. **The budget** (`rule:budget`): the points' cost must stay within the pod's capacity. A change
+   that lowers the cost always passes, so a pod whose budget was lowered can be brought back
+   under it.
+8. **Loops.** The check builds a graph from three sources: the context's graph (the rest of the
    facility, qualified by `ns`), the internal edges that are tapped, and the existing points. It
    then adds the set's new points one at a time.
    - A point that closes a cycle gives a `Warn` with the path and a token.
@@ -76,4 +88,7 @@ if let Outcome::Applied(d) = &out { if !d.is_empty() { engine.make_live(&matrix)
   set that closes a loop within itself;
 - salvos, deltas and gaps, `if_version`, windows;
 - the doc's JSON example, which reads in and writes back unchanged;
+- pods: staged changes while a pod moves and their activation on the new host, `gone`, domains,
+  the budget, the namespace by media function, `affinity` and `move_impact` on a caspar-like
+  set of pods;
 - the protocol's messages.

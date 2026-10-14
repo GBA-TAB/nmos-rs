@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::model::{Common, Edge, Rules};
+use crate::model::{Budget, Common, Edge, Rules};
 use crate::protocol::{ClientMsg, NodeMsg, Reply};
 
 fn row(id: &str) -> Row {
@@ -362,6 +362,70 @@ fn the_messages_are_tagged_by_type() {
     assert_eq!(reply["points"][0]["owner"], "pod:thomas");
     let refused = Reply::new("8", &m.apply(s, &Actor::new("user:x", Scope::Endpoint), Context::default()));
     assert_eq!(serde_json::to_value(&refused).unwrap(), serde_json::json!({"id": "8", "ok": false, "refused": "level"}));
-    let snap = serde_json::to_value(NodeMsg::Snapshot(m)).unwrap();
+    let snap = serde_json::to_value(NodeMsg::Snapshot(Box::new(m))).unwrap();
     assert_eq!((snap["type"].as_str(), snap["matrix"].as_str()), (Some("snapshot"), Some("m")));
+}
+
+// ---- pods and the cluster
+
+fn placed(m: &mut Matrix, function: &str, domain: &str, phase: Phase) {
+    m.placement = Some(Placement { function: function.into(), domain: Some(domain.into()), phase, ..Placement::default() });
+}
+
+#[test]
+fn a_pod_that_is_away_takes_only_the_facilitys_staged_changes() {
+    let mut m = matrix(Scope::Pod, &["in1"], &[("bus", ColumnKind::Sum)]);
+    placed(&mut m, "lab/caspar-audiomixer", "caspar", Phase::Moving);
+    assert_eq!(refused(m.apply(&set(vec![SetPoint::on("in1", "bus")]), &pod(), Context::default())), "unavailable");
+    let d = applied(m.apply(&set(vec![SetPoint::on("in1", "bus")]), &facility(), Context::default()));
+    assert_eq!(d.points[0].state, PointState::Pending);
+
+    // back on another host: the staged point turns ok, and the placement travels in the delta
+    let mut copy = m.clone();
+    let back = Placement { node: Some("r440".into()), ..m.placement.clone().unwrap() };
+    let d = m.set_placement(Placement { phase: Phase::Running, ..back });
+    assert_eq!(d.points[0].state, PointState::Ok);
+    assert_eq!(m.points[0].state, PointState::Ok);
+    copy.apply_delta(&d).unwrap();
+    assert_eq!(copy.placement, m.placement);
+    assert_eq!(copy.points, m.points);
+    // the same placement again changes nothing
+    assert!(m.set_placement(m.placement.clone().unwrap()).is_empty());
+
+    m.set_placement(Placement { phase: Phase::Gone, ..m.placement.clone().unwrap() });
+    assert_eq!(refused(m.apply(&set(vec![SetPoint::off("in1", "bus")]), &facility(), Context::default())), "gone");
+}
+
+#[test]
+fn a_post_rx_map_stays_within_one_mxl_domain() {
+    let mut m = matrix(Scope::Pod, &["local", "remote"], &[("pool.0", ColumnKind::Map), ("rx", ColumnKind::Select)]);
+    placed(&mut m, "lab/caspar-audiomixer", "caspar", Phase::Running);
+    m.rows[1].common.domain = Some("r440".into());
+    applied(m.apply(&set(vec![SetPoint::on("local", "pool.0")]), &pod(), Context::default()));
+    assert_eq!(refused(m.apply(&set(vec![SetPoint::on("remote", "pool.0")]), &pod(), Context::default())), "domain");
+    // a select (an IS-05 receiver) may take a source of another domain: the network leg
+    applied(m.apply(&set(vec![SetPoint::on("remote", "rx")]), &pod(), Context::default()));
+}
+
+#[test]
+fn points_stay_within_the_pods_budget() {
+    let mut m = matrix(Scope::Pod, &["a", "b", "c"], &[("bus", ColumnKind::Sum)]);
+    m.rules.budget = Some(Budget { capacity: 10.0, sum: 4.0, row: 1.0, unit: Some("us/period".into()), ..Budget::default() });
+    applied(m.apply(&set(vec![SetPoint::on("a", "bus"), SetPoint::on("b", "bus")]), &pod(), Context::default()));
+    assert_eq!(m.load(), Some((10.0, 10.0)));
+    assert_eq!(refused(m.apply(&set(vec![SetPoint::on("c", "bus")]), &facility(), Context::default())), "rule:budget");
+    // the cluster gave the pod less: it can still be brought back under its budget
+    m.rules.budget.as_mut().unwrap().capacity = 5.0;
+    applied(m.apply(&set(vec![SetPoint::off("a", "bus")]), &pod(), Context::default()));
+    assert_eq!(m.load(), Some((5.0, 5.0)));
+}
+
+#[test]
+fn a_pods_matrix_is_qualified_by_its_media_function_not_its_pod_or_host() {
+    let mut m = matrix(Scope::Pod, &[], &[]);
+    assert_eq!(m.ns(), "node");
+    m.placement = Some(Placement { function: "lab/caspar-audiomixer".into(), pod: Some("caspar-audiomixer-0".into()), node: Some("caspar".into()), ..Placement::default() });
+    assert_eq!(m.ns(), "lab/caspar-audiomixer");
+    let json = serde_json::to_value(&m).unwrap();
+    assert_eq!(json["placement"], serde_json::json!({"function": "lab/caspar-audiomixer", "pod": "caspar-audiomixer-0", "node": "caspar"}));
 }

@@ -152,6 +152,14 @@ pub struct Common {
     /// points where a row and a column have the same owner (mix-minus, N-1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
+    /// The MXL domain the signal lives in, when it is not the matrix's own (a flow another host's
+    /// pod writes). A post-RX `map` reads only within one domain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    /// The media function that produces the signal (a row) or consumes it (a column), when it is
+    /// not this matrix's: what [`crate::affinity`] and [`crate::move_impact`] follow across pods.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub function: Option<String>,
 }
 
 /// A crosspoint.
@@ -235,6 +243,73 @@ pub struct Rules {
     /// Mix-minus: a row and a column with the same owner never meet.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub exclude_self: bool,
+    /// What the pod may spend on its points (its CPU, from the pod definition).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub budget: Option<Budget>,
+}
+
+/// A pod's processing budget against its points: the cluster decides the pod's CPU (k8s: the
+/// process per CPU load), the matrix keeps its points within it. Units are the pod's own
+/// (`us/period` for the audiomixer); what each kind of point costs is the pod's measurement.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Budget {
+    pub capacity: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    /// Per point that is on, by column kind (a `map` point per channel pair).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub select: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub sum: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub map: f64,
+    /// Per row in use (reading an input costs once, however many columns take it).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub row: f64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+/// Where a pod's matrix runs. The media function is the identity: it survives a repod (kill and
+/// spawn somewhere else in the cluster) with the same NMOS ids. Pod, node and domain are where it
+/// is now; the phase is whether it can take changes.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Placement {
+    /// The MediaFunction (`<namespace>/<name>`).
+    pub function: String,
+    /// Its MediaFunctionType.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub function_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pod: Option<String>,
+    /// The cluster node (host).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    /// The MXL domain (host-local shared memory): who can read whom without a network leg.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub phase: Phase,
+}
+
+/// A pod's lifecycle as the matrix sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    /// Takes changes and makes them live.
+    #[default]
+    Running,
+    /// Scheduled, not started yet.
+    Pending,
+    /// Being repodded: the old pod is gone, the new one not ready.
+    Moving,
+    /// Suspended on purpose (`spec.suspend`).
+    Suspended,
+    /// Deleted: its points are history.
+    Gone,
 }
 
 /// Where this matrix opens from, one level up.
@@ -252,6 +327,9 @@ pub struct Matrix {
     pub owner_node: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ParentRef>,
+    /// A pod's matrix: where it runs (none for a facility or an endpoint matrix).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<Placement>,
     #[serde(default)]
     pub version: u64,
     #[serde(default, skip_serializing_if = "is_default")]
@@ -282,6 +360,7 @@ impl Matrix {
             scope,
             owner_node: owner_node.into(),
             parent: None,
+            placement: None,
             version: 0,
             loop_policy: LoopPolicy::Warn,
             rows: Vec::new(),
@@ -302,6 +381,41 @@ impl Matrix {
 
     pub fn point(&self, row: &str, col: &str) -> Option<&Point> {
         self.points.iter().find(|p| p.row == row && p.col == col)
+    }
+
+    /// How this matrix's ids are qualified in the facility's graph: its media function when it
+    /// has one (stable across a repod), else its node. Never the pod name or the host.
+    pub fn ns(&self) -> &str {
+        self.placement.as_ref().map_or(self.owner_node.as_str(), |p| p.function.as_str())
+    }
+
+    /// The MXL domain of a row's or a column's signal: its own, else the matrix's.
+    pub fn domain_of<'a>(&'a self, c: &'a Common) -> Option<&'a str> {
+        c.domain.as_deref().or(self.placement.as_ref().and_then(|p| p.domain.as_deref()))
+    }
+
+    /// The points' cost under the budget's prices.
+    pub fn cost_of(&self, points: &[Point]) -> f64 {
+        let Some(b) = &self.rules.budget else { return 0.0 };
+        let mut rows: Vec<&str> = Vec::new();
+        let mut cost = 0.0;
+        for p in points.iter().filter(|p| p.on) {
+            let Some(c) = self.column(&p.col) else { continue };
+            cost += match c.kind {
+                ColumnKind::Select => b.select,
+                ColumnKind::Sum => b.sum,
+                ColumnKind::Map => b.map * p.channels.as_ref().map_or(1, |v| v.len().max(1)) as f64,
+            };
+            if !rows.contains(&p.row.as_str()) {
+                rows.push(&p.row);
+            }
+        }
+        cost + b.row * rows.len() as f64
+    }
+
+    /// What the points cost now against the budget: `(cost, capacity)`, none without a budget.
+    pub fn load(&self) -> Option<(f64, f64)> {
+        self.rules.budget.as_ref().map(|b| (self.cost_of(&self.points), b.capacity))
     }
 
     /// The points of one column.

@@ -13,6 +13,10 @@
 //! - [`Matrix::apply_delta`] is a subscriber's side; a missing version is a [`Gap`] (ask for a new
 //!   snapshot).
 //! - [`ClientMsg`], [`NodeMsg`] and [`Reply`] are the protocol's messages.
+//! - A pod's matrix carries its [`Placement`] (media function, pod, node, MXL domain, [`Phase`]) and
+//!   a [`Budget`]: a pod that is away takes only the facility's staged changes, a post-RX map stays
+//!   within one domain, and points stay within the pod's CPU. [`affinity`] and [`move_impact`]
+//!   answer the cluster's questions (what to co-locate, what a repod breaks).
 //!
 //! The crate keeps no state and does no I/O: a node holds its matrices, serves the protocol on its
 //! own WebSocket, and makes an applied change live through its own engine.
@@ -31,11 +35,13 @@
 //! ```
 
 mod apply;
+mod cluster;
 mod graph;
 mod model;
 mod protocol;
 
 pub use apply::{Actor, Context, Delta, Gap, Outcome, Refusal, Salvo, Set, SetPoint, View, owner_level, rows_on};
+pub use cluster::{Affinity, MoveImpact, affinity, move_impact};
 pub use graph::{Graph, qualify};
-pub use model::{Column, ColumnKind, Common, Edge, LoopPolicy, Matrix, Mode, ParentRef, Point, PointRef, PointState, Row, Rules, Scope, matches};
+pub use model::{Budget, Column, ColumnKind, Common, Edge, LoopPolicy, Matrix, Mode, ParentRef, Phase, Placement, Point, PointRef, PointState, Row, Rules, Scope, matches};
 pub use protocol::{ClientMsg, NodeMsg, Reply};
