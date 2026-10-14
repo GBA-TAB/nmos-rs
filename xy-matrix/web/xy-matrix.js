@@ -8,6 +8,8 @@
 //   <xy-matrix src="ws://host/api/v1/xy?who=me" meters></xy-matrix>   its own WebSocket
 //   <xy-matrix></xy-matrix> + el.receive(msg) / 'xy-send' events          the page's transport
 //
+// Colours: the page may set --xy-bg, --xy-fg, --xy-line, --xy-head, --xy-on, --xy-lock, --xy-loop,
+// --xy-pending, --xy-dim on the element (they win over the component's own light / dark defaults).
 // Attributes: src, matrix (id to subscribe, default the node's), meters, lock-mode, me (this
 // client's owner string: points set by anyone else get the owner's dot), cell (px, default 22).
 // Properties: matrix (the copy), lockMode, receive(msg), set(points), cellRect(row, col).
@@ -160,6 +162,7 @@ class XyMatrix extends HTMLElement {
   }
 
   snapshot(m) {
+    this.$('.tip').classList.add('hidden');
     m = { ...m };
     delete m.type;
     for (const f of ['rows', 'columns', 'points']) m[f] = m[f] || [];
