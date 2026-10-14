@@ -429,3 +429,34 @@ fn a_pods_matrix_is_qualified_by_its_media_function_not_its_pod_or_host() {
     let json = serde_json::to_value(&m).unwrap();
     assert_eq!(json["placement"], serde_json::json!({"function": "lab/caspar-audiomixer", "pod": "caspar-audiomixer-0", "node": "caspar"}));
 }
+
+#[test]
+fn a_node_follows_its_engine_state_with_one_delta_per_change() {
+    let mut published = matrix(Scope::Pod, &["a", "b"], &[("x", ColumnKind::Sum), ("y", ColumnKind::Select)]);
+    let mut copy = published.clone();
+    let mut now = published.clone();
+    let p = |row: &str, col: &str| Point {
+        row: row.into(), col: col.into(), on: true, gain_db: None, channels: None, mode: Mode::Latch,
+        owner: "pod".into(), locked: false, provenance: String::new(), state: PointState::Ok,
+    };
+    assert_eq!(published.follow(&now), Follow::Same);
+    // the engine patched a -> x, gained a row c, lost column y
+    now.points.push(p("a", "x"));
+    now.rows.push(row("c"));
+    now.columns.retain(|c| c.id != "y");
+    let Follow::Delta(d) = published.follow(&now) else { panic!() };
+    assert_eq!((d.version, d.points.len(), d.rows.len(), d.removed_columns.clone()), (1, 1, 1, vec!["y".to_string()]));
+    copy.apply_delta(&d).unwrap();
+    assert_eq!(copy, published);
+    // unpatched
+    now.points.clear();
+    let Follow::Delta(d) = published.follow(&now) else { panic!() };
+    assert_eq!((d.version, d.removed.len()), (2, 1));
+    copy.apply_delta(&d).unwrap();
+    assert_eq!(copy, published);
+    // the rules changed: no delta can carry that
+    now.rules.exclude_self = true;
+    assert_eq!(published.follow(&now), Follow::Snapshot);
+    assert_eq!((published.version, published.rules.exclude_self), (3, true));
+}
+

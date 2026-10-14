@@ -155,6 +155,15 @@ impl Delta {
     }
 }
 
+/// What [`Matrix::follow`] found.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Follow {
+    Same,
+    Delta(Delta),
+    /// Rules, edges, the loop policy, the scope or the parent changed: send a new snapshot.
+    Snapshot,
+}
+
 /// A delta that does not follow the version a subscriber has: it asks for a new snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Gap {
@@ -369,6 +378,48 @@ impl Matrix {
             .collect();
         let set = Set { id: format!("salvo:{}", salvo.name), matrix: self.matrix.clone(), points, if_version: None, confirm };
         self.apply(&set, actor, ctx)
+    }
+
+    /// A node whose truth is its engine's state (the audiomixer's patch, the intercom core's
+    /// configuration) derives the matrix from that state and follows it: this copy becomes `now`,
+    /// and what changed is one delta with one new version. A change a delta cannot carry (rules,
+    /// edges, the loop policy, the scope or the parent) is [`Follow::Snapshot`]: send the whole
+    /// matrix. Rows and columns keep `now`'s order here; a subscriber appends new ones.
+    pub fn follow(&mut self, now: &Matrix) -> Follow {
+        let same_shape = self.rules == now.rules
+            && self.edges == now.edges
+            && self.loop_policy == now.loop_policy
+            && self.scope == now.scope
+            && self.parent == now.parent
+            && self.matrix == now.matrix;
+        if !same_shape {
+            let version = self.version + 1;
+            *self = Matrix { version, ..now.clone() };
+            return Follow::Snapshot;
+        }
+        let mut d = Delta { matrix: self.matrix.clone(), ..Delta::default() };
+        d.rows = now.rows.iter().filter(|r| self.row(&r.id) != Some(r)).cloned().collect();
+        d.columns = now.columns.iter().filter(|c| self.column(&c.id) != Some(c)).cloned().collect();
+        d.removed_rows = self.rows.iter().filter(|r| now.row(&r.id).is_none()).map(|r| r.id.clone()).collect();
+        d.removed_columns = self.columns.iter().filter(|c| now.column(&c.id).is_none()).map(|c| c.id.clone()).collect();
+        d.points = now.points.iter().filter(|p| self.point(&p.row, &p.col) != Some(p)).cloned().collect();
+        // points gone with their row or column need no entry of their own
+        d.removed = self
+            .points
+            .iter()
+            .filter(|p| now.point(&p.row, &p.col).is_none() && now.row(&p.row).is_some() && now.column(&p.col).is_some())
+            .map(Point::at)
+            .collect();
+        if self.placement != now.placement {
+            d.placement = now.placement.clone().map(Box::new);
+        }
+        if d.is_empty() {
+            return Follow::Same;
+        }
+        let version = self.version + 1;
+        *self = Matrix { version, ..now.clone() };
+        d.version = version;
+        Follow::Delta(d)
     }
 
     /// The cluster's side: the pod moved, stopped or came back (from the operator's MediaFunction

@@ -40,7 +40,7 @@ mod graph;
 mod model;
 mod protocol;
 
-pub use apply::{Actor, Context, Delta, Gap, Outcome, Refusal, Salvo, Set, SetPoint, View, owner_level, rows_on};
+pub use apply::{Actor, Context, Delta, Follow, Gap, Outcome, Refusal, Salvo, Set, SetPoint, View, owner_level, rows_on};
 pub use cluster::{Affinity, MoveImpact, affinity, move_impact};
 pub use graph::{Graph, qualify};
 pub use model::{Budget, Column, ColumnKind, Common, Edge, LoopPolicy, Matrix, Mode, ParentRef, Phase, Placement, Point, PointRef, PointState, Row, Rules, Scope, matches};
