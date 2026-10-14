@@ -62,6 +62,12 @@ pub trait Device: Send + Sync + 'static {
     /// It takes effect at the device's next period boundary, never mid-period (C-AUD-4). An error
     /// refuses the activation and nothing changes.
     fn apply(&self, map: &Map) -> Result<(), String>;
+    /// The map the device holds itself, when it owns it: kept in its own state, or changed through
+    /// another control surface of its own. Then this is the truth: [`ChannelMap`] reads it every
+    /// time, keeps no file and restores nothing. `None` (the default): [`ChannelMap`] keeps the map.
+    fn current(&self) -> Option<Map> {
+        None
+    }
 }
 
 /// A pending or completed activation, as IS-08 shows it.
@@ -105,10 +111,12 @@ impl ChannelMap {
     /// device's current outputs: channels beyond an output's width and outputs that are gone are
     /// dropped, new ones unmapped).
     pub fn new(device: Arc<dyn Device>, path: Option<PathBuf>) -> Arc<ChannelMap> {
-        let saved = path.as_deref().map(store::load).unwrap_or_default();
+        let owned = device.current();
+        let path = if owned.is_some() { None } else { path };
+        let saved = owned.unwrap_or_else(|| path.as_deref().map(store::load).unwrap_or_default());
         let map = fit(&saved, &device.outputs());
         let mapped = map.values().flatten().filter(|e| e.is_some()).count();
-        if mapped > 0 {
+        if mapped > 0 && path.is_some() {
             match device.apply(&map) {
                 Ok(()) => tracing::info!(mapped, "IS-08 map restored"),
                 Err(e) => tracing::warn!(%e, "IS-08: the restored map was refused by the device"),
@@ -120,7 +128,11 @@ impl ChannelMap {
 
     /// The map in force, fitted to the outputs the device has now.
     pub fn map(&self) -> Map {
-        fit(&self.state.lock().unwrap().map, &self.device.outputs())
+        let outputs = self.device.outputs();
+        match self.device.current() {
+            Some(m) => fit(&m, &outputs),
+            None => fit(&self.state.lock().unwrap().map, &outputs),
+        }
     }
 
     /// Whether there is anything to map (the API is advertised only then: C-AUD-3).
@@ -239,8 +251,7 @@ impl ChannelMap {
     /// device at once, then is kept and saved.
     fn apply_action(&self, action: &Value, mode: &str, requested: Option<String>) -> Result<(String, Activation), Refusal> {
         let changes = self.resolve(action)?;
-        let outputs = self.device.outputs();
-        let mut next = fit(&self.state.lock().unwrap().map, &outputs);
+        let mut next = self.map();
         for (output, channel, entry) in changes {
             next.get_mut(&output).expect("resolved against the outputs")[channel] = entry;
         }
@@ -426,6 +437,45 @@ pub(crate) mod tests {
         assert!(m4.map().is_empty() && !m4.has_outputs() && m4.control("http://h:1").is_none());
         assert!(m2.control("http://h:1").unwrap()["href"].as_str().unwrap().ends_with("/x-nmos/channelmapping/v1.0/"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A device that keeps its map itself (and changes it through its own UI too).
+    struct Owner {
+        inner: Arc<Fake>,
+        own: Mutex<Map>,
+    }
+
+    impl Device for Owner {
+        fn inputs(&self) -> Vec<Input> {
+            self.inner.inputs()
+        }
+        fn outputs(&self) -> Vec<Output> {
+            self.inner.outputs()
+        }
+        fn apply(&self, map: &Map) -> Result<(), String> {
+            *self.own.lock().unwrap() = map.clone();
+            Ok(())
+        }
+        fn current(&self) -> Option<Map> {
+            Some(self.own.lock().unwrap().clone())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_device_that_owns_its_map_is_the_truth() {
+        let mut held = Map::new();
+        held.insert("pool".into(), vec![Some(("in-rx-a".into(), 5)), None, None, None]);
+        let dev = Arc::new(Owner { inner: Fake::new(), own: Mutex::new(held) });
+        let m = ChannelMap::new(dev.clone(), Some(std::env::temp_dir().join("never-written.json")));
+        assert_eq!(m.map()["pool"][0], Some(("in-rx-a".into(), 5)), "what the device holds, not a file");
+        // the device's own UI changes it: IS-08 shows that at once
+        dev.own.lock().unwrap().get_mut("pool").unwrap()[1] = Some(("in-rx-b".into(), 0));
+        assert_eq!(m.map()["pool"][1], Some(("in-rx-b".into(), 0)));
+        // an IS-08 change keeps what the device changed itself
+        m.set("pool", 2, Some(("in-rx-a".into(), 7))).unwrap();
+        let now = dev.own.lock().unwrap()["pool"].clone();
+        assert_eq!(now, vec![Some(("in-rx-a".into(), 5)), Some(("in-rx-b".into(), 0)), Some(("in-rx-a".into(), 7)), None]);
+        assert!(!std::env::temp_dir().join("never-written.json").exists());
     }
 
     #[tokio::test(start_paused = true)]
