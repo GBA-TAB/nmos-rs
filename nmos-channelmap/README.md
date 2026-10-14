@@ -13,6 +13,7 @@ A function implements `Device`:
 | `inputs()` | Its inputs: a parent (one of its receivers, for post-RX; or a source), the channel labels, reordering / block size. |
 | `outputs()` | Its outputs: a pool its processing reads (`source_id: None`, post-RX) or one of its own sources (pre-TX); its channels; the inputs that may feed it (`None`: any). |
 | `apply(map)` | Makes a validated, complete map live, at its next period boundary, never mid-period. An error refuses the activation. |
+| `capacity(output)` *(optional)* | An elastic output's capacity: it may be mapped past its current width up to that many channels, and `apply` grows it (the 2110 bridge's send streams). |
 | `current()` *(optional)* | The map, when the function owns it (its own state file, another control surface). It is then always the truth, and the crate keeps no file. |
 
 Then:
@@ -44,8 +45,9 @@ map.set("pool", 3, Some(("input-1".into(), 0)))?;                // the function
 
 - mxl-audiomixer (`engine/src/nmos/is08.rs`): the input grid onto the app input grid; the mixer owns
   the map.
+- Intercom listen gateway (`listen_is08.rs`): listeners' ears; intercom-monitor (`monitor_is08.rs`):
+  station monitors' channels.
+- mxl-audio-meter (`nmos/is08.rs`): what each slot meters.
+- mxl-2110-bridge (`srt-2110-gateway`, pre-TX): its send streams, elastic (`capacity`).
 
-Planned: the intercom monitoring service and listen gateway, the intercom mixer (a view of the
-core's configuration), mxl-audio-meter, the 2110 bridge's map code.
-
-`cargo test -p nmos-channelmap` (8 tests).
+`cargo test -p nmos-channelmap` (9 tests).

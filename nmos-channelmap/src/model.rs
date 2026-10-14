@@ -68,6 +68,13 @@ pub trait Device: Send + Sync + 'static {
     fn current(&self) -> Option<Map> {
         None
     }
+    /// An elastic output's capacity: it may be mapped past its current width, up to this many
+    /// channels, and [`Device::apply`] grows it to the last channel mapped (the 2110 bridge's send
+    /// streams, which carry what is packed into them). `None` (the default): its width is all.
+    fn capacity(&self, output: &str) -> Option<usize> {
+        let _ = output;
+        None
+    }
 }
 
 /// A pending or completed activation, as IS-08 shows it.
@@ -253,7 +260,12 @@ impl ChannelMap {
         let changes = self.resolve(action)?;
         let mut next = self.map();
         for (output, channel, entry) in changes {
-            next.get_mut(&output).expect("resolved against the outputs")[channel] = entry;
+            let chans = next.get_mut(&output).expect("resolved against the outputs");
+            // an elastic output mapped past its width (its capacity allows it): the device grows it
+            if channel >= chans.len() {
+                chans.resize(channel + 1, None);
+            }
+            chans[channel] = entry;
         }
         self.device.apply(&next).map_err(|e| (500, format!("the device refused the map: {e}")))?;
         let activation = Activation { mode: mode.into(), requested_time: requested, activation_time: Some(time::format(time::tai_now())) };
@@ -282,8 +294,9 @@ impl ChannelMap {
             let o = outputs.iter().find(|o| &o.id == oid).ok_or((400, format!("no output {oid}")))?;
             for (ch, e) in chans.as_object().ok_or((400, format!("action.{oid} must be an object")))? {
                 let c: usize = ch.parse().map_err(|_| (400, format!("output {oid}: channel {ch} is not an index")))?;
-                if c >= o.channels.len() {
-                    return Err((400, format!("output {oid} has {} channels, no channel {c}", o.channels.len())));
+                let limit = self.device.capacity(oid).unwrap_or(0).max(o.channels.len());
+                if c >= limit {
+                    return Err((400, format!("output {oid} has {limit} channels, no channel {c}")));
                 }
                 let entry = match e["input"].as_str() {
                     None => None,
@@ -476,6 +489,60 @@ pub(crate) mod tests {
         let now = dev.own.lock().unwrap()["pool"].clone();
         assert_eq!(now, vec![Some(("in-rx-a".into(), 5)), Some(("in-rx-b".into(), 0)), Some(("in-rx-a".into(), 7)), None]);
         assert!(!std::env::temp_dir().join("never-written.json").exists());
+    }
+
+    /// A device whose one output is elastic: 2 wide, up to 6.
+    struct Elastic {
+        inner: Arc<Fake>,
+        width: Mutex<usize>,
+        own: Mutex<Map>,
+    }
+
+    impl Device for Elastic {
+        fn inputs(&self) -> Vec<Input> {
+            self.inner.inputs()
+        }
+        fn outputs(&self) -> Vec<Output> {
+            let mut o = self.inner.outputs();
+            o[0].channels = vec![String::new(); *self.width.lock().unwrap()];
+            o
+        }
+        fn apply(&self, map: &Map) -> Result<(), String> {
+            let chans = &map["pool"];
+            let last = chans.iter().rposition(Option::is_some).map(|i| i + 1).unwrap_or(0);
+            let mut w = self.width.lock().unwrap();
+            *w = (*w).max(last);
+            let mut m = map.clone();
+            m.get_mut("pool").unwrap().resize(*w, None);
+            *self.own.lock().unwrap() = m;
+            Ok(())
+        }
+        fn current(&self) -> Option<Map> {
+            Some(self.own.lock().unwrap().clone())
+        }
+        fn capacity(&self, output: &str) -> Option<usize> {
+            (output == "pool").then_some(6)
+        }
+    }
+
+    #[tokio::test]
+    async fn an_elastic_output_is_mapped_past_its_width_and_grows() {
+        let dev = Arc::new(Elastic { inner: Fake::new(), width: Mutex::new(2), own: Mutex::new(Map::new()) });
+        dev.own.lock().unwrap().insert("pool".into(), vec![None, None]);
+        let m = ChannelMap::new(dev.clone(), None);
+        // channel 5 of a 2-wide output: allowed (capacity 6), the output grows to 6
+        m.set("pool", 5, Some(("in-rx-a".into(), 0))).unwrap();
+        assert_eq!(*dev.width.lock().unwrap(), 6);
+        assert_eq!(m.map()["pool"].len(), 6);
+        assert_eq!(m.map()["pool"][5], Some(("in-rx-a".into(), 0)));
+        // past the capacity: refused
+        assert_eq!(m.set("pool", 6, Some(("in-rx-a".into(), 0))).unwrap_err(), "output pool has 6 channels, no channel 6");
+        // unmapping past the width is nothing
+        let dev2 = Arc::new(Elastic { inner: Fake::new(), width: Mutex::new(2), own: Mutex::new(Map::new()) });
+        dev2.own.lock().unwrap().insert("pool".into(), vec![None, None]);
+        let m2 = ChannelMap::new(dev2.clone(), None);
+        m2.set("pool", 4, None).unwrap();
+        assert_eq!(*dev2.width.lock().unwrap(), 2);
     }
 
     #[tokio::test(start_paused = true)]
