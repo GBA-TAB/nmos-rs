@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Contributors to the Media eXchange Layer project.
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "nmos-channelmap"
+description = "NMOS IS-08 (Audio Channel Mapping) for MXL functions: the API, validation, scheduled activations and a persisted map, over a function's own inputs and outputs (post-RX input pools as well as pre-TX outputs)"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+axum = "0.7"
+libc = "0.2"
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1", features = ["sync", "time", "rt"] }
+tracing.workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
+tower = { version = "0.5", features = ["util"] }
