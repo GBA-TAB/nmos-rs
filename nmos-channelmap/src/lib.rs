@@ -15,6 +15,9 @@
 //! write) and refits it to the device's current shape on start. [`ChannelMap::control`] gives the
 //! IS-04 `device.controls` entry, only while there are outputs to map.
 //!
+//! [`reader::MappedReader`] (feature `reader`) is the read side of a post-RX map: the picked channels
+//! of several MXL flows, read as one block, silence for what is not readable.
+//!
 //! The rules it follows are the contract proposal C-AUD-* (mxl-orchestrator
 //! `PROPOSAL-2026-10-12-AUDIO-CHANNEL-MAPPING.md`).
 //!
@@ -26,6 +29,8 @@
 
 mod api;
 mod model;
+#[cfg(feature = "reader")]
+pub mod reader;
 mod store;
 mod time;
 
