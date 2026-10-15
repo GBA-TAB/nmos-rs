@@ -7,9 +7,10 @@
 //!   `PointsChanged` event carries only the crosspoints that changed.
 //! - `SetPoints` goes to the application's own `set` (the one its XY protocol uses), so locks,
 //!   rights, rules and loops decide exactly as they do there. Without a `set` the matrix is
-//!   read-only over IS-12. IS-12 carries no identity: the application chooses the actor its
-//!   handler applies the change as.
-//! - Refusals map to `NcMethodStatus`: `locked` 423, `version` 409, any other 417 with the reason
+//!   read-only over IS-12. Who asks is the session's [`Caller`] (the application's authorizer,
+//!   `ws::router_with_auth`, reads it from the WebSocket's upgrade request: a bearer token, a
+//!   login); the application's `set` decides what that caller may change.
+//! - Refusals map to `NcMethodStatus`: `unauthorized` 401, `locked` 423, `version` 409, any other 417 with the reason
 //!   (`rule:<name>`, `fixed`, ...) in `errorMessage`. A loop warning is a result, not an error:
 //!   nothing applied, `warning: "loop"`, its `path` and a `confirmToken` to send back.
 use std::future::Future;
@@ -21,16 +22,23 @@ use xy_matrix::{Column, ColumnKind, Matrix, Mode, Point, PointRef, Reply, Row, S
 
 use crate::device::{CLASS_MATRIX, Change, MethodResult, Ncp, Object, status};
 
-/// The application's `set`: the same one its XY protocol answers with.
-pub type SetFn = Arc<dyn Fn(Set) -> Pin<Box<dyn Future<Output = Reply> + Send>> + Send + Sync>;
+/// Who an IS-12 session is, as the application's authorizer said when it connected: `None`
+/// anonymous, else the application's own principal (`admin`, `user:<id>`, ...).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Caller {
+    pub principal: Option<String>,
+}
+
+/// The application's `set`: the same one its XY protocol answers with, for this caller.
+pub type SetFn = Arc<dyn Fn(Set, Caller) -> Pin<Box<dyn Future<Output = Reply> + Send>> + Send + Sync>;
 
 /// A [`SetFn`] from an async closure.
 pub fn set_fn<F, Fut>(f: F) -> SetFn
 where
-    F: Fn(Set) -> Fut + Send + Sync + 'static,
+    F: Fn(Set, Caller) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Reply> + Send + 'static,
 {
-    Arc::new(move |s| Box::pin(f(s)))
+    Arc::new(move |s, c| Box::pin(f(s, c)))
 }
 
 /// What the device keeps for a matrix object.
@@ -240,7 +248,7 @@ pub(crate) fn read(o: &Object, method: (i64, i64), args: &Value) -> MethodResult
 }
 
 /// `SetPoints`: through the application's `set`.
-pub(crate) async fn set_points(ncp: &Ncp, oid: u64, set: Option<SetFn>, args: &Value) -> MethodResult {
+pub(crate) async fn set_points(ncp: &Ncp, oid: u64, set: Option<SetFn>, args: &Value, caller: &Caller) -> MethodResult {
     let Some(set) = set else { return MethodResult::err(status::READONLY, "this matrix is read only over IS-12") };
     let Some(list) = args["points"].as_array() else { return MethodResult::err(status::PARAMETER_ERROR, "SetPoints: points") };
     let points = match list.iter().map(set_point_from).collect::<Result<Vec<_>, _>>() {
@@ -249,10 +257,11 @@ pub(crate) async fn set_points(ncp: &Ncp, oid: u64, set: Option<SetFn>, args: &V
     };
     let matrix = ncp.get_internal(oid, P_ID).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
     let version = ncp.get_internal(oid, P_VERSION).unwrap_or(json!(0));
-    let reply = set(Set { id: format!("is12-{oid}"), matrix, points, if_version: args["ifVersion"].as_u64(), confirm: args["confirmToken"].as_str().map(str::to_string) }).await;
+    let reply = set(Set { id: format!("is12-{oid}"), matrix, points, if_version: args["ifVersion"].as_u64(), confirm: args["confirmToken"].as_str().map(str::to_string) }, caller.clone()).await;
     if let Some(reason) = &reply.refused {
         let code = match reason.as_str() {
             "locked" => status::LOCKED,
+            "unauthorized" => status::UNAUTHORIZED,
             "version" => status::CONFLICT,
             _ => status::PARAMETER_ERROR,
         };
@@ -308,7 +317,7 @@ mod tests {
         let mx_slot: Arc<Mutex<Option<MatrixObject>>> = Arc::default();
         let (h, slot) = (held.clone(), mx_slot.clone());
         // the application's set: the crate's own apply, as its XY protocol would
-        let set = set_fn(move |s: Set| {
+        let set = set_fn(move |s: Set, _who: Caller| {
             let (h, slot) = (h.clone(), slot.clone());
             async move {
                 let mut m = h.lock().unwrap();
@@ -332,7 +341,7 @@ mod tests {
         assert_eq!(ncp.invoke(mx.oid, (1, 1), &json!({ "id": { "level": 2, "index": 1 } })).value, Some(json!(true)));
 
         // set: through the app, and a PointsChanged with only that point
-        let r = ncp.invoke_async(mx.oid, (3, 2), &json!({ "points": [{ "row": "a", "column": "out", "on": true }] })).await;
+        let r = ncp.invoke_async(mx.oid, (3, 2), &Caller::default(), &json!({ "points": [{ "row": "a", "column": "out", "on": true }] })).await;
         assert_eq!(r.status, 200, "{r:?}");
         assert_eq!(r.value.as_ref().unwrap()["points"][0]["row"], "a");
         let mut event = None;
@@ -347,17 +356,17 @@ mod tests {
         assert_eq!(pts.as_array().unwrap().len(), 1);
 
         // a select column: b replaces a; the event says so
-        let r = ncp.invoke_async(mx.oid, (3, 2), &json!({ "points": [{ "row": "b", "column": "out", "on": true }] })).await;
+        let r = ncp.invoke_async(mx.oid, (3, 2), &Caller::default(), &json!({ "points": [{ "row": "b", "column": "out", "on": true }] })).await;
         assert_eq!(r.status, 200);
         let e = std::iter::from_fn(|| changes.try_recv().ok()).filter(|c| c.event == (3, 1)).last().unwrap().value;
         assert_eq!(e["removed"], json!([{ "row": "a", "column": "out" }]));
 
         // refusals: a stale version is a Conflict, an unknown row a ParameterError
-        let r = ncp.invoke_async(mx.oid, (3, 2), &json!({ "points": [{ "row": "a", "column": "out", "on": true }], "ifVersion": 1 })).await;
+        let r = ncp.invoke_async(mx.oid, (3, 2), &Caller::default(), &json!({ "points": [{ "row": "a", "column": "out", "on": true }], "ifVersion": 1 })).await;
         assert_eq!(r.status, status::CONFLICT, "{r:?}");
-        let r = ncp.invoke_async(mx.oid, (3, 2), &json!({ "points": [{ "row": "zz", "column": "out", "on": true }] })).await;
+        let r = ncp.invoke_async(mx.oid, (3, 2), &Caller::default(), &json!({ "points": [{ "row": "zz", "column": "out", "on": true }] })).await;
         assert_eq!(r.status, status::PARAMETER_ERROR, "{r:?}");
-        assert!(ncp.invoke_async(mx.oid, (3, 2), &json!({ "points": [{ "row": "a" }] })).await.status == status::PARAMETER_ERROR);
+        assert!(ncp.invoke_async(mx.oid, (3, 2), &Caller::default(), &json!({ "points": [{ "row": "a" }] })).await.status == status::PARAMETER_ERROR);
     }
 
     #[tokio::test]
@@ -365,13 +374,29 @@ mod tests {
         let ncp = device();
         let mx = ncp.add_matrix("mix", "Mix", None, None);
         mx.publish(&grid());
-        assert_eq!(ncp.invoke_async(mx.oid, (3, 2), &json!({ "points": [] })).await.status, status::READONLY);
+        assert_eq!(ncp.invoke_async(mx.oid, (3, 2), &Caller::default(), &json!({ "points": [] })).await.status, status::READONLY);
 
-        let set = set_fn(|s: Set| async move { Reply::new(&s.id, &Outcome::Refused(xy_matrix::Refusal { reason: "locked".into(), at: Some(PointRef { row: "a".into(), col: "out".into() }), path: None })) });
+        let set = set_fn(|s: Set, _who: Caller| async move { Reply::new(&s.id, &Outcome::Refused(xy_matrix::Refusal { reason: "locked".into(), at: Some(PointRef { row: "a".into(), col: "out".into() }), path: None })) });
         let mx = ncp.add_matrix("locked", "Locked", Some(set), None);
         mx.publish(&grid());
-        let r = ncp.invoke_async(mx.oid, (3, 2), &json!({ "points": [{ "row": "a", "column": "out", "on": false }] })).await;
+        let r = ncp.invoke_async(mx.oid, (3, 2), &Caller::default(), &json!({ "points": [{ "row": "a", "column": "out", "on": false }] })).await;
         assert_eq!((r.status, r.error.as_deref()), (status::LOCKED, Some("locked at a x out")));
+    }
+
+    #[tokio::test]
+    async fn the_caller_reaches_the_apps_set() {
+        let ncp = device();
+        let set = set_fn(|s: Set, who: Caller| async move {
+            match who.principal.as_deref() {
+                Some("admin") => Reply { id: s.id, ok: true, version: Some(2), ..Reply::default() },
+                _ => Reply { id: s.id, refused: Some("unauthorized".into()), ..Reply::default() },
+            }
+        });
+        let mx = ncp.add_matrix("m", "M", Some(set), None);
+        mx.publish(&grid());
+        let args = json!({ "points": [{ "row": "a", "column": "out", "on": true }] });
+        assert_eq!(ncp.invoke_async(mx.oid, (3, 2), &Caller::default(), &args).await.status, status::UNAUTHORIZED);
+        assert_eq!(ncp.invoke_async(mx.oid, (3, 2), &Caller { principal: Some("admin".into()) }, &args).await.status, 200);
     }
 
     #[test]

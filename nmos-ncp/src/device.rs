@@ -30,6 +30,7 @@ pub const CLASS_AUDIO_SENDER_MONITOR: &[i64] = &[1, 2, 2, 2, 0, 1];
 pub mod status {
     pub const OK: u16 = 200;
     pub const BAD_COMMAND_FORMAT: u16 = 400;
+    pub const UNAUTHORIZED: u16 = 401;
     pub const BAD_OID: u16 = 404;
     pub const READONLY: u16 = 405;
     pub const INDEX_OUT_OF_BOUNDS: u16 = 414;
@@ -219,15 +220,16 @@ impl Ncp {
         self.inner.lock().unwrap().objects.get(&oid)?.props.get(&property).cloned()
     }
 
-    /// Invokes a method, waiting for the application where it decides (a matrix's `SetPoints`).
-    pub async fn invoke_async(&self, oid: u64, method: (i64, i64), args: &Value) -> MethodResult {
+    /// Invokes a method for a session's caller, waiting for the application where it decides (a
+    /// matrix's `SetPoints`).
+    pub async fn invoke_async(&self, oid: u64, method: (i64, i64), caller: &crate::matrix::Caller, args: &Value) -> MethodResult {
         if method == (3, 2) {
             let set = {
                 let g = self.inner.lock().unwrap();
                 g.objects.get(&oid).filter(|o| derives_from(&o.class_id, CLASS_MATRIX)).map(|o| o.matrix.as_ref().and_then(|m| m.set.clone()))
             };
             if let Some(set) = set {
-                return crate::matrix::set_points(self, oid, set, args).await;
+                return crate::matrix::set_points(self, oid, set, args, caller).await;
             }
         }
         self.invoke(oid, method, args)

@@ -7,13 +7,15 @@ use std::collections::BTreeSet;
 use axum::Router;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::response::Response;
+use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::device::{Ncp, status};
+use crate::matrix::Caller;
 
 /// Where the WebSocket is served.
 pub const PATH: &str = "/x-nmos/ncp/v1.0/connect";
@@ -23,17 +25,39 @@ pub fn control(base_ws: &str) -> Value {
     json!({ "type": "urn:x-nmos:control:ncp/v1.0", "href": format!("{}{}", base_ws.trim_end_matches('/'), PATH) })
 }
 
-/// The routes to merge into the application's HTTP server.
-pub fn router(ncp: Ncp) -> Router {
-    Router::new().route(PATH, get(upgrade)).with_state(ncp)
+/// Decides who a session is from its upgrade request (headers, URI with its query): a caller, or
+/// `None` to refuse the connection (401).
+pub type AuthFn = std::sync::Arc<dyn Fn(HeaderMap, Uri) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<Caller>> + Send>> + Send + Sync>;
+
+/// An [`AuthFn`] from an async closure.
+pub fn auth_fn<F, Fut>(f: F) -> AuthFn
+where
+    F: Fn(HeaderMap, Uri) -> Fut + Send + Sync + 'static,
+    Fut: std::future::Future<Output = Option<Caller>> + Send + 'static,
+{
+    std::sync::Arc::new(move |h, u| Box::pin(f(h, u)))
 }
 
-async fn upgrade(ws: WebSocketUpgrade, State(ncp): State<Ncp>) -> Response {
-    ws.on_upgrade(move |socket| session(socket, ncp))
+/// The routes to merge into the application's HTTP server; every session anonymous.
+pub fn router(ncp: Ncp) -> Router {
+    router_with_auth(ncp, auth_fn(|_, _| async { Some(Caller::default()) }))
+}
+
+/// The routes, each session's caller from `auth` (IS-10 style: `Authorization: Bearer`, or the
+/// `access_token` query parameter browsers must use for a WebSocket).
+pub fn router_with_auth(ncp: Ncp, auth: AuthFn) -> Router {
+    Router::new().route(PATH, get(upgrade)).with_state((ncp, auth))
+}
+
+async fn upgrade(ws: WebSocketUpgrade, State((ncp, auth)): State<(Ncp, AuthFn)>, headers: HeaderMap, uri: Uri) -> Response {
+    match auth(headers, uri).await {
+        Some(caller) => ws.on_upgrade(move |socket| session(socket, ncp, caller)),
+        None => StatusCode::UNAUTHORIZED.into_response(),
+    }
 }
 
 /// One message's answer (None: nothing to send back).
-pub async fn handle(ncp: &Ncp, text: &str, subscriptions: &mut BTreeSet<u64>) -> Option<Value> {
+pub async fn handle(ncp: &Ncp, caller: &Caller, text: &str, subscriptions: &mut BTreeSet<u64>) -> Option<Value> {
     let Ok(msg) = serde_json::from_str::<Value>(text) else {
         return Some(json!({ "messageType": 5, "status": status::BAD_COMMAND_FORMAT, "errorMessage": "not JSON" }));
     };
@@ -44,7 +68,7 @@ pub async fn handle(ncp: &Ncp, text: &str, subscriptions: &mut BTreeSet<u64>) ->
                 let method = (c["methodId"]["level"].as_i64().unwrap_or(0), c["methodId"]["index"].as_i64().unwrap_or(0));
                 let args = c.get("arguments").cloned().unwrap_or(json!({}));
                 let result = match c["oid"].as_u64() {
-                    Some(oid) => ncp.invoke_async(oid, method, &args).await,
+                    Some(oid) => ncp.invoke_async(oid, method, caller, &args).await,
                     None => crate::device::MethodResult::err(status::BAD_COMMAND_FORMAT, "no oid"),
                 };
                 responses.push(json!({ "handle": c["handle"], "result": result.to_json() }));
@@ -59,7 +83,7 @@ pub async fn handle(ncp: &Ncp, text: &str, subscriptions: &mut BTreeSet<u64>) ->
     }
 }
 
-async fn session(socket: WebSocket, ncp: Ncp) {
+async fn session(socket: WebSocket, ncp: Ncp, caller: Caller) {
     let (mut tx, mut rx) = socket.split();
     let mut changes = ncp.subscribe_changes();
     let mut subscriptions = BTreeSet::new();
@@ -72,7 +96,7 @@ async fn session(socket: WebSocket, ncp: Ncp) {
                     Message::Close(_) => break,
                     _ => continue,
                 };
-                if let Some(answer) = handle(&ncp, &text, &mut subscriptions).await {
+                if let Some(answer) = handle(&ncp, &caller, &text, &mut subscriptions).await {
                     if tx.send(Message::Text(answer.to_string())).await.is_err() {
                         break;
                     }
@@ -134,13 +158,13 @@ mod tests {
     async fn commands_and_subscriptions() {
         let ncp = device();
         let mut subs = BTreeSet::new();
-        let r = handle(&ncp, r#"{"messageType":0,"commands":[{"handle":7,"oid":1,"methodId":{"level":1,"index":1},"arguments":{"id":{"level":1,"index":5}}}]}"#, &mut subs).await.unwrap();
+        let r = handle(&ncp, &Caller::default(), r#"{"messageType":0,"commands":[{"handle":7,"oid":1,"methodId":{"level":1,"index":1},"arguments":{"id":{"level":1,"index":5}}}]}"#, &mut subs).await.unwrap();
         assert_eq!(r["messageType"], 1);
         assert_eq!(r["responses"][0]["handle"], 7);
         assert_eq!(r["responses"][0]["result"], json!({ "status": 200, "value": "root" }));
-        let s = handle(&ncp, r#"{"messageType":3,"subscriptions":[1,4]}"#, &mut subs).await.unwrap();
+        let s = handle(&ncp, &Caller::default(), r#"{"messageType":3,"subscriptions":[1,4]}"#, &mut subs).await.unwrap();
         assert_eq!(s, json!({ "messageType": 4, "subscriptions": [1, 4] }));
-        assert_eq!(handle(&ncp, "nope", &mut subs).await.unwrap()["messageType"], 5);
+        assert_eq!(handle(&ncp, &Caller::default(), "nope", &mut subs).await.unwrap()["messageType"], 5);
     }
 
     #[tokio::test]
