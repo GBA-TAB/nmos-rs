@@ -159,6 +159,27 @@ impl ChannelMap {
         })
     }
 
+    /// The descriptor's `channelMapping` block (C-AUD-7), from the device as it is now: the side
+    /// (post-RX: outputs with no source; pre-TX: outputs that are sources; both), the counts, the
+    /// output channels (`slots`) and the API's path. A device with no outputs yet (a gateway
+    /// before its first listener) declares post-RX, what its outputs will be.
+    pub fn descriptor(&self) -> Value {
+        let (inputs, outputs) = (self.device.inputs(), self.device.outputs());
+        let post = outputs.iter().filter(|o| o.source_id.is_none()).count();
+        let side = match (post, outputs.len() - post) {
+            (_, 0) => "post-rx",
+            (0, _) => "pre-tx",
+            _ => "both",
+        };
+        json!({
+            "side": side,
+            "inputs": inputs.len(),
+            "outputs": outputs.len(),
+            "slots": outputs.iter().map(|o| o.channels.len()).sum::<usize>(),
+            "api": format!("{}/", crate::BASE),
+        })
+    }
+
     /// Sets one output channel (`None`: unmapped) at once: what a function's own UI calls.
     pub fn set(&self, output: &str, channel: usize, entry: Entry) -> Result<(), String> {
         let action = json!({ output: { channel.to_string(): match entry {
@@ -389,6 +410,15 @@ pub(crate) mod tests {
 
     fn act(v: Value) -> Value {
         json!({ "activation": { "mode": "activate_immediate" }, "action": v })
+    }
+
+    #[tokio::test]
+    async fn the_descriptor_block_follows_the_device() {
+        let map = ChannelMap::new(Fake::new(), None);
+        let d = map.descriptor();
+        assert_eq!(d["side"], "post-rx");
+        assert_eq!((d["inputs"].as_u64(), d["outputs"].as_u64(), d["slots"].as_u64()), (Some(2), Some(1), Some(4)));
+        assert_eq!(d["api"], format!("{}/", crate::BASE));
     }
 
     #[tokio::test]

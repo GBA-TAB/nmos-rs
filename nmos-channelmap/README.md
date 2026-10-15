@@ -41,6 +41,19 @@ map.set("pool", 3, Some(("input-1".into(), 0)))?;                // the function
 - **Discovery:** `control()` gives the `cm-ctrl/v1.0` entry only while there are outputs. An
   advertised IS-08 with nothing to map is a C-AUD-3 failure.
 
+## The descriptor block
+
+`ChannelMap::descriptor()` returns the `channelMapping` block the contract asks for in a function's
+descriptor (`C-AUD-7`):
+
+```json
+{"side": "post-rx", "inputs": 2, "outputs": 1, "slots": 16, "api": "/x-nmos/channelmapping/v1.0/"}
+```
+
+It is derived from the device as it is now. The side is read from the outputs: no source is
+post-RX, a source is pre-TX, and a mix of the two is both. A function puts it in its descriptor
+part: `json!({ "channelMapping": map.descriptor(), ... })`.
+
 ## The mapped reader (feature `reader`)
 
 The read side of a post-RX map: `reader::MappedReader::new(&picks)`, one `(flow, channel)` or none
