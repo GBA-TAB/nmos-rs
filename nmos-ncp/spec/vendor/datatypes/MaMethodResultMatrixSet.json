@@ -1,0 +1,17 @@
+{
+  "description": "What SetPoints did",
+  "name": "MaMethodResultMatrixSet",
+  "type": 2,
+  "fields": [
+    {
+      "description": "What SetPoints did",
+      "name": "value",
+      "typeName": "MaMatrixSetResult",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": "NcMethodResult",
+  "constraints": null
+}

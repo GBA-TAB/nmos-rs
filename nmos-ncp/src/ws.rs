@@ -33,28 +33,22 @@ async fn upgrade(ws: WebSocketUpgrade, State(ncp): State<Ncp>) -> Response {
 }
 
 /// One message's answer (None: nothing to send back).
-pub fn handle(ncp: &Ncp, text: &str, subscriptions: &mut BTreeSet<u64>) -> Option<Value> {
+pub async fn handle(ncp: &Ncp, text: &str, subscriptions: &mut BTreeSet<u64>) -> Option<Value> {
     let Ok(msg) = serde_json::from_str::<Value>(text) else {
         return Some(json!({ "messageType": 5, "status": status::BAD_COMMAND_FORMAT, "errorMessage": "not JSON" }));
     };
     match msg["messageType"].as_u64() {
         Some(0) => {
-            let responses: Vec<Value> = msg["commands"]
-                .as_array()
-                .map(|cmds| {
-                    cmds.iter()
-                        .map(|c| {
-                            let method = (c["methodId"]["level"].as_i64().unwrap_or(0), c["methodId"]["index"].as_i64().unwrap_or(0));
-                            let args = c.get("arguments").cloned().unwrap_or(json!({}));
-                            let result = match c["oid"].as_u64() {
-                                Some(oid) => ncp.invoke(oid, method, &args),
-                                None => crate::device::MethodResult::err(status::BAD_COMMAND_FORMAT, "no oid"),
-                            };
-                            json!({ "handle": c["handle"], "result": result.to_json() })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+            let mut responses: Vec<Value> = Vec::new();
+            for c in msg["commands"].as_array().into_iter().flatten() {
+                let method = (c["methodId"]["level"].as_i64().unwrap_or(0), c["methodId"]["index"].as_i64().unwrap_or(0));
+                let args = c.get("arguments").cloned().unwrap_or(json!({}));
+                let result = match c["oid"].as_u64() {
+                    Some(oid) => ncp.invoke_async(oid, method, &args).await,
+                    None => crate::device::MethodResult::err(status::BAD_COMMAND_FORMAT, "no oid"),
+                };
+                responses.push(json!({ "handle": c["handle"], "result": result.to_json() }));
+            }
             Some(json!({ "messageType": 1, "responses": responses }))
         }
         Some(3) => {
@@ -78,7 +72,7 @@ async fn session(socket: WebSocket, ncp: Ncp) {
                     Message::Close(_) => break,
                     _ => continue,
                 };
-                if let Some(answer) = handle(&ncp, &text, &mut subscriptions) {
+                if let Some(answer) = handle(&ncp, &text, &mut subscriptions).await {
                     if tx.send(Message::Text(answer.to_string())).await.is_err() {
                         break;
                     }
@@ -96,15 +90,20 @@ async fn session(socket: WebSocket, ncp: Ncp) {
                 if !subscriptions.contains(&c.oid) {
                     continue;
                 }
-                let n = json!({ "messageType": 2, "notifications": [{
-                    "oid": c.oid,
-                    "eventId": { "level": 1, "index": 1 },
-                    "eventData": {
+                let data = if c.event == crate::device::PROPERTY_CHANGED {
+                    json!({
                         "propertyId": { "level": c.property.0, "index": c.property.1 },
                         "changeType": 0,
                         "value": c.value,
                         "sequenceItemIndex": null,
-                    },
+                    })
+                } else {
+                    c.value
+                };
+                let n = json!({ "messageType": 2, "notifications": [{
+                    "oid": c.oid,
+                    "eventId": { "level": c.event.0, "index": c.event.1 },
+                    "eventData": data,
                 }]});
                 if tx.send(Message::Text(n.to_string())).await.is_err() {
                     break;
@@ -131,17 +130,17 @@ mod tests {
         })
     }
 
-    #[test]
-    fn commands_and_subscriptions() {
+    #[tokio::test]
+    async fn commands_and_subscriptions() {
         let ncp = device();
         let mut subs = BTreeSet::new();
-        let r = handle(&ncp, r#"{"messageType":0,"commands":[{"handle":7,"oid":1,"methodId":{"level":1,"index":1},"arguments":{"id":{"level":1,"index":5}}}]}"#, &mut subs).unwrap();
+        let r = handle(&ncp, r#"{"messageType":0,"commands":[{"handle":7,"oid":1,"methodId":{"level":1,"index":1},"arguments":{"id":{"level":1,"index":5}}}]}"#, &mut subs).await.unwrap();
         assert_eq!(r["messageType"], 1);
         assert_eq!(r["responses"][0]["handle"], 7);
         assert_eq!(r["responses"][0]["result"], json!({ "status": 200, "value": "root" }));
-        let s = handle(&ncp, r#"{"messageType":3,"subscriptions":[1,4]}"#, &mut subs).unwrap();
+        let s = handle(&ncp, r#"{"messageType":3,"subscriptions":[1,4]}"#, &mut subs).await.unwrap();
         assert_eq!(s, json!({ "messageType": 4, "subscriptions": [1, 4] }));
-        assert_eq!(handle(&ncp, "nope", &mut subs).unwrap()["messageType"], 5);
+        assert_eq!(handle(&ncp, "nope", &mut subs).await.unwrap()["messageType"], 5);
     }
 
     #[tokio::test]

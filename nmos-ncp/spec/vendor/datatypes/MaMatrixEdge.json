@@ -1,0 +1,33 @@
+{
+  "description": "A path inside the device that is not a crosspoint (for loop detection)",
+  "name": "MaMatrixEdge",
+  "type": 2,
+  "fields": [
+    {
+      "description": "A column's id",
+      "name": "from",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "A row's id",
+      "name": "to",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Carries audio (false: a dependency only)",
+      "name": "tapped",
+      "typeName": "NcBoolean",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

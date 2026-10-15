@@ -169,7 +169,7 @@ mod tests {
         let r = registry();
         assert_eq!(r.class(&[1]).unwrap()["name"], "NcObject");
         assert_eq!(r.class(&[1, 2, 2, 1]).unwrap()["name"], "NcReceiverMonitor");
-        assert_eq!(r.class(&[1, 2, 2, 1, 0, 1]).unwrap()["name"], "GbaAudioReceiverMonitor");
+        assert_eq!(r.class(&[1, 2, 2, 1, 0, 1]).unwrap()["name"], "MaAudioReceiverMonitor");
         assert_eq!(parent_of(&[1, 2, 2, 1, 0, 1]), Some(vec![1, 2, 2, 1]));
         assert!(derives_from(&[1, 2, 2, 2, 0, 1], &[1, 2, 2]));
         assert!(!derives_from(&[1, 2, 2, 2], &[1, 2, 2, 1]));

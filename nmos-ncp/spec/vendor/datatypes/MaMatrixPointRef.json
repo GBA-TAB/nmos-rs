@@ -1,0 +1,25 @@
+{
+  "description": "A crosspoint by its row and column",
+  "name": "MaMatrixPointRef",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The row's id",
+      "name": "row",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The column's id",
+      "name": "column",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

@@ -1,0 +1,17 @@
+{
+  "description": "Crosspoints",
+  "name": "MaMethodResultMatrixPoints",
+  "type": 2,
+  "fields": [
+    {
+      "description": "Crosspoints",
+      "name": "value",
+      "typeName": "MaMatrixPoint",
+      "isNullable": false,
+      "isSequence": true,
+      "constraints": null
+    }
+  ],
+  "parentType": "NcMethodResult",
+  "constraints": null
+}

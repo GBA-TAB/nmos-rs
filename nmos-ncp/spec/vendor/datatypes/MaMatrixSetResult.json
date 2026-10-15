@@ -1,0 +1,57 @@
+{
+  "description": "What SetPoints did",
+  "name": "MaMatrixSetResult",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The matrix's version after it",
+      "name": "version",
+      "typeName": "NcUint64",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The crosspoints as the device now holds them",
+      "name": "points",
+      "typeName": "MaMatrixPoint",
+      "isNullable": false,
+      "isSequence": true,
+      "constraints": null
+    },
+    {
+      "description": "The crosspoints removed",
+      "name": "removed",
+      "typeName": "MaMatrixPointRef",
+      "isNullable": false,
+      "isSequence": true,
+      "constraints": null
+    },
+    {
+      "description": "loop: nothing was applied; send it again with confirmToken",
+      "name": "warning",
+      "typeName": "NcString",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The loop's path",
+      "name": "path",
+      "typeName": "NcString",
+      "isNullable": true,
+      "isSequence": true,
+      "constraints": null
+    },
+    {
+      "description": "Confirms this very change",
+      "name": "confirmToken",
+      "typeName": "NcString",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

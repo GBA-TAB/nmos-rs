@@ -1,0 +1,105 @@
+{
+  "description": "A source of the matrix",
+  "name": "MaMatrixRow",
+  "type": 2,
+  "fields": [
+    {
+      "description": "Stable across restarts",
+      "name": "id",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "What a grid shows",
+      "name": "label",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "A second line",
+      "name": "detail",
+      "typeName": "NcString",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "sender, flow, channel, talker, app, device, ... (the icon and the drill-down)",
+      "name": "kind",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Audio channels it carries",
+      "name": "channels",
+      "typeName": "NcUint32",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Its channel layout (2.0, 5.1, an ADM reference)",
+      "name": "layout",
+      "typeName": "NcString",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Rows or columns with the same group fold into one",
+      "name": "group",
+      "typeName": "NcString",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Signal present now",
+      "name": "active",
+      "typeName": "NcBoolean",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The matrix one level down (a matrixId)",
+      "name": "child",
+      "typeName": "NcString",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Whose signal it is (a panel, a guest, an endpoint): a row and a column with the same owner are the own signal (mix-minus)",
+      "name": "owner",
+      "typeName": "NcString",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The MXL domain the signal lives in, when it is not the matrix's own",
+      "name": "domain",
+      "typeName": "NcString",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The media function that produces (a row) or consumes (a column) it, when it is not this matrix's",
+      "name": "function",
+      "typeName": "NcString",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

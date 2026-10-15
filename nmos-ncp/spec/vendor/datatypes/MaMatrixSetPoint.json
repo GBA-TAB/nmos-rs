@@ -1,0 +1,73 @@
+{
+  "description": "A crosspoint to change",
+  "name": "MaMatrixSetPoint",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The row's id",
+      "name": "row",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The column's id",
+      "name": "column",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Make it (true) or remove it (false)",
+      "name": "on",
+      "typeName": "NcBoolean",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The gain to set; null: as it is",
+      "name": "gainDb",
+      "typeName": "NcFloat64",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "true: kept at -inf dB; null: as gainDb says",
+      "name": "silent",
+      "typeName": "NcBoolean",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Picked channels; null: as it is",
+      "name": "channels",
+      "typeName": "MaMatrixChannelPair",
+      "isNullable": true,
+      "isSequence": true,
+      "constraints": null
+    },
+    {
+      "description": "null: as it is (Latch for a new crosspoint)",
+      "name": "mode",
+      "typeName": "MaMatrixPointMode",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "null: as it is",
+      "name": "locked",
+      "typeName": "NcBoolean",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

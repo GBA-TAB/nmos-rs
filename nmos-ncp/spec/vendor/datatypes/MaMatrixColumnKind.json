@@ -1,0 +1,23 @@
+{
+  "description": "What a crosspoint in the column does",
+  "name": "MaMatrixColumnKind",
+  "type": 3,
+  "items": [
+    {
+      "description": "Takes exactly one row: a new one replaces the previous (IS-05, a listener)",
+      "name": "Select",
+      "value": 0
+    },
+    {
+      "description": "Adds any number of rows, each with its own gain (a mix, a bus, a send)",
+      "name": "Sum",
+      "value": 1
+    },
+    {
+      "description": "One channel of a destination taking one channel of a source (IS-08, a patch)",
+      "name": "Map",
+      "value": 2
+    }
+  ],
+  "constraints": null
+}

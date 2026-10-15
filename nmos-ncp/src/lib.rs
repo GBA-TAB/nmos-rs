@@ -5,7 +5,8 @@
 //! object model with the device and class managers, and the BCP-008 monitors (receivers:
 //! BCP-008-01, senders: BCP-008-02) with our per-channel audio presence (spec/vendor), so the
 //! router's BCP-008 view - and any IS-12 controller - sees each app's receivers' and senders'
-//! health. Design: GBA-TAB/mxl-audio-meter docs/METERING.md.
+//! health. Design: GBA-TAB/mxl-audio-meter docs/METERING.md. Also Mordor Audio's `MaMatrix`
+//! (matrix.rs): an app's XY matrices (crate `xy-matrix`) as IS-12 objects.
 //!
 //! ```ignore
 //! let ncp = nmos_ncp::Ncp::new(info);
@@ -18,12 +19,14 @@
 
 pub mod classes;
 pub mod device;
+pub mod matrix;
 pub mod monitor;
 pub mod presence;
 mod spec_files;
 pub mod ws;
 
 pub use device::{DeviceInfo, MethodResult, Ncp};
+pub use matrix::{MatrixObject, SetFn, set_fn};
 pub use monitor::{ChannelReporter, Counter, Domain, Kind, LinkStatus, Monitor, Status};
 pub use presence::Presence;
 pub use ws::{PATH, control, router};

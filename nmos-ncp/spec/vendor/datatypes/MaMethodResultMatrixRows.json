@@ -1,0 +1,17 @@
+{
+  "description": "Rows",
+  "name": "MaMethodResultMatrixRows",
+  "type": 2,
+  "fields": [
+    {
+      "description": "Rows",
+      "name": "value",
+      "typeName": "MaMatrixRow",
+      "isNullable": false,
+      "isSequence": true,
+      "constraints": null
+    }
+  ],
+  "parentType": "NcMethodResult",
+  "constraints": null
+}

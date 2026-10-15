@@ -19,7 +19,10 @@ pub const CLASS_CLASS_MANAGER: &[i64] = &[1, 3, 2];
 pub const CLASS_STATUS_MONITOR: &[i64] = &[1, 2, 2];
 pub const CLASS_RECEIVER_MONITOR: &[i64] = &[1, 2, 2, 1];
 pub const CLASS_SENDER_MONITOR: &[i64] = &[1, 2, 2, 2];
-/// Ours: a monitor with per-channel audio presence and peaks (spec/vendor).
+pub const CLASS_WORKER: &[i64] = &[1, 2];
+/// Mordor Audio's crosspoint matrix (spec/vendor, matrix.rs).
+pub const CLASS_MATRIX: &[i64] = &[1, 2, 0, 1];
+/// Mordor Audio's monitors with per-channel audio presence and peaks (spec/vendor).
 pub const CLASS_AUDIO_RECEIVER_MONITOR: &[i64] = &[1, 2, 2, 1, 0, 1];
 pub const CLASS_AUDIO_SENDER_MONITOR: &[i64] = &[1, 2, 2, 2, 0, 1];
 
@@ -30,7 +33,9 @@ pub mod status {
     pub const BAD_OID: u16 = 404;
     pub const READONLY: u16 = 405;
     pub const INDEX_OUT_OF_BOUNDS: u16 = 414;
+    pub const CONFLICT: u16 = 409;
     pub const PARAMETER_ERROR: u16 = 417;
+    pub const LOCKED: u16 = 423;
     pub const METHOD_NOT_IMPLEMENTED: u16 = 501;
     pub const PROPERTY_NOT_IMPLEMENTED: u16 = 502;
 }
@@ -65,13 +70,17 @@ impl MethodResult {
     }
 }
 
-/// A property changed (`PropertyChanged`, event 1e1), for the sessions subscribed to its object.
+/// A property changed (`PropertyChanged`, event 1e1), or another event of the object (`event`
+/// not 1e1: `value` is its whole eventData), for the sessions subscribed to its object.
 #[derive(Debug, Clone)]
 pub struct Change {
     pub oid: u64,
     pub property: (i64, i64),
     pub value: Value,
+    pub event: (i64, i64),
 }
+
+pub const PROPERTY_CHANGED: (i64, i64) = (1, 1);
 
 /// What a device says about itself (NcDeviceManager).
 #[derive(Debug, Clone)]
@@ -95,6 +104,8 @@ pub(crate) struct Object {
     pub members: Vec<u64>,
     /// A monitor's counter methods' current answers, by method id.
     pub counters: BTreeMap<(i64, i64), Vec<Value>>,
+    /// A matrix's control and its last published state (matrix.rs).
+    pub matrix: Option<crate::matrix::Slot>,
 }
 
 pub(crate) struct Inner {
@@ -120,6 +131,7 @@ fn obj(class_id: &[i64], role: &str, owner: Option<u64>) -> Object {
         props: BTreeMap::new(),
         members: Vec::new(),
         counters: BTreeMap::new(),
+        matrix: None,
     }
 }
 
@@ -187,7 +199,7 @@ impl Ncp {
         let g = self.inner.lock().unwrap();
         let value = get_property(&g, oid, property).value.unwrap_or(Value::Null);
         drop(g);
-        let _ = self.changes.send(Change { oid, property, value });
+        let _ = self.changes.send(Change { oid, property, value, event: PROPERTY_CHANGED });
     }
 
     /// Sets a property from the application's side; notifies only a real change.
@@ -199,12 +211,26 @@ impl Ncp {
         }
         o.props.insert(property, value.clone());
         drop(g);
-        let _ = self.changes.send(Change { oid, property, value });
+        let _ = self.changes.send(Change { oid, property, value, event: PROPERTY_CHANGED });
         true
     }
 
     pub(crate) fn get_internal(&self, oid: u64, property: (i64, i64)) -> Option<Value> {
         self.inner.lock().unwrap().objects.get(&oid)?.props.get(&property).cloned()
+    }
+
+    /// Invokes a method, waiting for the application where it decides (a matrix's `SetPoints`).
+    pub async fn invoke_async(&self, oid: u64, method: (i64, i64), args: &Value) -> MethodResult {
+        if method == (3, 2) {
+            let set = {
+                let g = self.inner.lock().unwrap();
+                g.objects.get(&oid).filter(|o| derives_from(&o.class_id, CLASS_MATRIX)).map(|o| o.matrix.as_ref().and_then(|m| m.set.clone()))
+            };
+            if let Some(set) = set {
+                return crate::matrix::set_points(self, oid, set, args).await;
+            }
+        }
+        self.invoke(oid, method, args)
     }
 
     /// Invokes a method (`oid`, `methodId`, `arguments`): the IS-12 command.
@@ -309,6 +335,11 @@ impl Ncp {
                     Some(d) => MethodResult::ok(d),
                     None => MethodResult::err(status::PARAMETER_ERROR, format!("no datatype {name}")),
                 }
+            }
+            // a matrix's reads (matrix.rs); SetPoints goes through invoke_async
+            (3, _) if derives_from(&class_id, CLASS_MATRIX) => {
+                let o = &g.objects[&oid];
+                crate::matrix::read(o, method, args)
             }
             // the monitors' counters and reset (methods at level 4)
             (4, _) if derives_from(&class_id, CLASS_STATUS_MONITOR) => {

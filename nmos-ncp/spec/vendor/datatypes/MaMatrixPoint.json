@@ -1,0 +1,97 @@
+{
+  "description": "A crosspoint that exists (on, or kept silent)",
+  "name": "MaMatrixPoint",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The row's id",
+      "name": "row",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The column's id",
+      "name": "column",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Always true for a listed crosspoint",
+      "name": "on",
+      "typeName": "NcBoolean",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Its gain in a sum column; null: none (or silent)",
+      "name": "gainDb",
+      "typeName": "NcFloat64",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Kept, at -inf dB",
+      "name": "silent",
+      "typeName": "NcBoolean",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Picked channels; null: the whole row",
+      "name": "channels",
+      "typeName": "MaMatrixChannelPair",
+      "isNullable": true,
+      "isSequence": true,
+      "constraints": null
+    },
+    {
+      "description": "How it stays",
+      "name": "mode",
+      "typeName": "MaMatrixPointMode",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Who made it (key:<panel>/<control>, role:<name>, pod:<who>, facility:<who>)",
+      "name": "owner",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Only its owner (or above) may change it",
+      "name": "locked",
+      "typeName": "NcBoolean",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Why it exists, in words",
+      "name": "provenance",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "ok, pending, loop, no-signal or refused:<reason>",
+      "name": "state",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

@@ -112,6 +112,7 @@ impl Ncp {
             props,
             members: Vec::new(),
             counters: Default::default(),
+            matrix: None,
         };
         let oid = self.add_object(o);
         Monitor { ncp: self.clone(), oid, kind }

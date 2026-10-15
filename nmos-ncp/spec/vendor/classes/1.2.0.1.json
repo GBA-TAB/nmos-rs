@@ -1,0 +1,239 @@
+{
+  "description": "Mordor Audio: a crosspoint matrix (routing, mixing, intercom, monitoring) as one model - rows, columns (select, sum or map), crosspoints with owner, lock, mode and gain. Its rules (locks, rights, loops, mix-minus) are the device's: SetPoints is refused as the device's own protocol would refuse it. Intercom docs/xy-model.md",
+  "classId": [
+    1,
+    2,
+    0,
+    1
+  ],
+  "name": "MaMatrix",
+  "fixedRole": null,
+  "properties": [
+    {
+      "description": "The matrix's id, unique in the facility (<function>/<name>)",
+      "id": {
+        "level": 3,
+        "index": 1
+      },
+      "name": "matrixId",
+      "typeName": "NcString",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "Who owns it",
+      "id": {
+        "level": 3,
+        "index": 2
+      },
+      "name": "scope",
+      "typeName": "MaMatrixScope",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "Incremented by every change",
+      "id": {
+        "level": 3,
+        "index": 3
+      },
+      "name": "version",
+      "typeName": "NcUint64",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "The sources",
+      "id": {
+        "level": 3,
+        "index": 4
+      },
+      "name": "rows",
+      "typeName": "MaMatrixRow",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": true,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "The destinations",
+      "id": {
+        "level": 3,
+        "index": 5
+      },
+      "name": "columns",
+      "typeName": "MaMatrixColumn",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": true,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "The crosspoints that exist; changed with SetPoints",
+      "id": {
+        "level": 3,
+        "index": 6
+      },
+      "name": "points",
+      "typeName": "MaMatrixPoint",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": true,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "The device's internal paths; null: not declared",
+      "id": {
+        "level": 3,
+        "index": 7
+      },
+      "name": "edges",
+      "typeName": "MaMatrixEdge",
+      "isReadOnly": true,
+      "isNullable": true,
+      "isSequence": true,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "The matrix's rules (exclude_self, exclusive_rows, gain_range, ...) as JSON, as the XY protocol carries them",
+      "id": {
+        "level": 3,
+        "index": 8
+      },
+      "name": "rules",
+      "typeName": "NcString",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "The device's XY protocol endpoint (windows over large matrices, meters, salvos)",
+      "id": {
+        "level": 3,
+        "index": 9
+      },
+      "name": "xyEndpoint",
+      "typeName": "NcUri",
+      "isReadOnly": true,
+      "isNullable": true,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    }
+  ],
+  "methods": [
+    {
+      "description": "The crosspoints, optionally only those of some rows or columns",
+      "id": {
+        "level": 3,
+        "index": 1
+      },
+      "name": "GetPoints",
+      "resultDatatype": "MaMethodResultMatrixPoints",
+      "parameters": [
+        {
+          "description": "Only these rows' crosspoints; null: all",
+          "name": "rows",
+          "typeName": "NcString",
+          "isNullable": true,
+          "isSequence": true,
+          "constraints": null
+        },
+        {
+          "description": "Only these columns' crosspoints; null: all",
+          "name": "columns",
+          "typeName": "NcString",
+          "isNullable": true,
+          "isSequence": true,
+          "constraints": null
+        }
+      ],
+      "isDeprecated": false
+    },
+    {
+      "description": "Changes crosspoints as one change, checked whole: refused by a lock (Locked), a newer version (Conflict) or a rule (ParameterError, the rule in errorMessage); a loop is a warning to confirm",
+      "id": {
+        "level": 3,
+        "index": 2
+      },
+      "name": "SetPoints",
+      "resultDatatype": "MaMethodResultMatrixSet",
+      "parameters": [
+        {
+          "description": "The crosspoints to change",
+          "name": "points",
+          "typeName": "MaMatrixSetPoint",
+          "isNullable": false,
+          "isSequence": true,
+          "constraints": null
+        },
+        {
+          "description": "Refused when the matrix is no longer at this version",
+          "name": "ifVersion",
+          "typeName": "NcUint64",
+          "isNullable": true,
+          "isSequence": false,
+          "constraints": null
+        },
+        {
+          "description": "A loop warning's token: the same change, confirmed",
+          "name": "confirmToken",
+          "typeName": "NcString",
+          "isNullable": true,
+          "isSequence": false,
+          "constraints": null
+        }
+      ],
+      "isDeprecated": false
+    },
+    {
+      "description": "The rows",
+      "id": {
+        "level": 3,
+        "index": 3
+      },
+      "name": "GetRows",
+      "resultDatatype": "MaMethodResultMatrixRows",
+      "parameters": [],
+      "isDeprecated": false
+    },
+    {
+      "description": "The columns",
+      "id": {
+        "level": 3,
+        "index": 4
+      },
+      "name": "GetColumns",
+      "resultDatatype": "MaMethodResultMatrixColumns",
+      "parameters": [],
+      "isDeprecated": false
+    }
+  ],
+  "events": [
+    {
+      "description": "Crosspoints were made, changed or removed",
+      "id": {
+        "level": 3,
+        "index": 1
+      },
+      "name": "PointsChanged",
+      "eventDatatype": "MaMatrixPointsChangedEventData",
+      "isDeprecated": false
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "description": "Who owns the matrix",
+  "name": "MaMatrixScope",
+  "type": 3,
+  "items": [
+    {
+      "description": "A device or remote endpoint",
+      "name": "Endpoint",
+      "value": 0
+    },
+    {
+      "description": "One media function (a mixer, an intercom core, a gateway)",
+      "name": "Pod",
+      "value": 1
+    },
+    {
+      "description": "The facility router",
+      "name": "Facility",
+      "value": 2
+    }
+  ],
+  "constraints": null
+}

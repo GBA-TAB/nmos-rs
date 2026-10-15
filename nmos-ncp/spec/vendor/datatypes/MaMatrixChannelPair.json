@@ -1,0 +1,25 @@
+{
+  "description": "One channel of the row into one channel of the column",
+  "name": "MaMatrixChannelPair",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The row's channel, from 0",
+      "name": "source",
+      "typeName": "NcUint32",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The column's channel, from 0",
+      "name": "destination",
+      "typeName": "NcUint32",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

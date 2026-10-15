@@ -17,6 +17,7 @@ serde.workspace = true
 serde_json.workspace = true
 tokio = { version = "1", features = ["sync", "time"] }
 tracing.workspace = true
+xy-matrix = { path = "../xy-matrix" }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }

@@ -1,0 +1,33 @@
+{
+  "description": "The crosspoints that changed, with the new version",
+  "name": "MaMatrixPointsChangedEventData",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The matrix's version",
+      "name": "version",
+      "typeName": "NcUint64",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Made or changed",
+      "name": "points",
+      "typeName": "MaMatrixPoint",
+      "isNullable": false,
+      "isSequence": true,
+      "constraints": null
+    },
+    {
+      "description": "Removed",
+      "name": "removed",
+      "typeName": "MaMatrixPointRef",
+      "isNullable": false,
+      "isSequence": true,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

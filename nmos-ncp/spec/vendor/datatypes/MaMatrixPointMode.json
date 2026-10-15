@@ -1,0 +1,28 @@
+{
+  "description": "How a crosspoint stays",
+  "name": "MaMatrixPointMode",
+  "type": 3,
+  "items": [
+    {
+      "description": "Until changed",
+      "name": "Latch",
+      "value": 0
+    },
+    {
+      "description": "While held (a talk key)",
+      "name": "Momentary",
+      "value": 1
+    },
+    {
+      "description": "Part of the definition: never changed over control",
+      "name": "Fixed",
+      "value": 2
+    },
+    {
+      "description": "Follows another crosspoint",
+      "name": "Follow",
+      "value": 3
+    }
+  ],
+  "constraints": null
+}
