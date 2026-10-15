@@ -41,6 +41,25 @@ map.set("pool", 3, Some(("input-1".into(), 0)))?;                // the function
 - **Discovery:** `control()` gives the `cm-ctrl/v1.0` entry only while there are outputs. An
   advertised IS-08 with nothing to map is a C-AUD-3 failure.
 
+## The mapped reader (feature `reader`)
+
+The read side of a post-RX map: `reader::MappedReader::new(&picks)`, one `(flow, channel)` or none
+per channel the function processes.
+- **One read per distinct flow, per block.** All flows are read at the same index, so the channels
+  stay aligned (one MXL clock per domain).
+- **Silence, never an error,** for:
+  - an unmapped channel;
+  - a channel its flow lacks (C-AUD-5);
+  - an absent flow, opened again each second.
+- **A writer restart is followed.** A re-created flow (`FlowInvalid`, or a head still for 2 s) is
+  opened again.
+- **The timing stays the function's.** `poll()` gives the slowest open head. `read()` and
+  `read_blocking()` read the block up to the index the function chooses.
+
+Users: mxl-audio-meter (mapped slots), the Intercom WebRTC gateway (monitor legs). The intercom mixer
+and the audiomixer keep their own adaptive readers for now; they are the candidates for the next
+step.
+
 ## Users
 
 - mxl-audiomixer (`engine/src/nmos/is08.rs`): the input grid onto the app input grid; the mixer owns
@@ -50,4 +69,5 @@ map.set("pool", 3, Some(("input-1".into(), 0)))?;                // the function
 - mxl-audio-meter (`nmos/is08.rs`): what each slot meters.
 - mxl-2110-bridge (`srt-2110-gateway`, pre-TX): its send streams, elastic (`capacity`).
 
-`cargo test -p nmos-channelmap` (9 tests).
+`cargo test -p nmos-channelmap --features reader`: 9 tests, plus the reader against a tmpfs
+domain (skipped without libmxl; `MXL_LIB` names it).
