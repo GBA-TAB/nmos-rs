@@ -18,7 +18,8 @@
 // name), a badge in the matrix colour ("3→1"), an outline in it, the presence mark ("present" |
 // "silent" | "partial" | "fault"; absent: the row's `active` dot) and a tooltip. A header click
 // dispatches `xy-head` {side: "r" | "c", id}; a listener that calls preventDefault() keeps the
-// component's own side list closed (the page shows its own, a trace).
+// component's own side list closed (the page shows its own, a trace). `highlight(side, id)` brings
+// one row or column into view and outlines its header.
 // Attributes: src, matrix (id to subscribe, default the node's), meters, lock-mode, me (this
 // client's owner string: points set by anyone else get the owner's dot), cell (px, default 22).
 // Properties: matrix (the copy), lockMode, receive(msg), set(points), cellRect(row, col).
@@ -251,6 +252,19 @@ class XyMatrix extends HTMLElement {
     return d?.name || (side === 'r' ? this.rowById : this.colById)?.get(id)?.label || id;
   }
 
+  /** Brings a row ('r') or column ('c') into view and outlines its header (a page's drill-down
+   *  into this matrix from elsewhere); null clears it. */
+  highlight(side, id) {
+    this.hl = side && id ? { side, id } : null;
+    if (this.hl) {
+      const sc = this.$('.scroll'), c = this.cellPx;
+      const i = (side === 'r' ? this.vr : this.vc).findIndex((x) => x.id === id);
+      if (i >= 0 && side === 'r') sc.scrollTop = Math.max(0, i * c - (sc.clientHeight - COL_HEAD) / 2);
+      if (i >= 0 && side === 'c') sc.scrollLeft = Math.max(0, i * c - (sc.clientWidth - ROW_HEAD) / 2);
+    }
+    this.draw();
+  }
+
   /** Names, badges, outlines, presence and tooltips per row and column (see the header). */
   decorate(d) {
     this.deco = { rows: (d && d.rows) || {}, columns: (d && d.columns) || {} };
@@ -446,6 +460,7 @@ class XyMatrix extends HTMLElement {
       }
       g.fillStyle = C.fg; g.fillText(this.fit(g, (d?.name || rr.label) + (rr.detail ? '  ' + rr.detail : ''), room), 18, y);
       if (d?.outline) { g.strokeStyle = C.matrix; g.lineWidth = 1; g.strokeRect(1.5, Y(r) + 1.5, ROW_HEAD - 3, c - 3); }
+      if (this.hl?.side === 'r' && this.hl.id === rr.id) { g.strokeStyle = C.pend; g.lineWidth = 2; g.strokeRect(1, Y(r) + 1, ROW_HEAD - 2, c - 2); g.lineWidth = 1; }
       const lv = this.levels.rows[rr.id];
       if (lv !== undefined) { g.fillStyle = C.on; g.fillRect(ROW_HEAD - METER - 2, Y(r) + c - (c - 2) * this.meter(lv) - 1, METER, (c - 2) * this.meter(lv)); }
     }
@@ -465,6 +480,7 @@ class XyMatrix extends HTMLElement {
       g.fillStyle = C.fg; g.fillText(this.fit(g, (d?.name || cc.label) + (cc.detail ? '  ' + cc.detail : ''), room), x0, 0);
       g.restore();
       if (d?.outline) { g.strokeStyle = C.matrix; g.lineWidth = 1; g.strokeRect(X(ci) + 1.5, 1.5, c - 3, COL_HEAD - 3); }
+      if (this.hl?.side === 'c' && this.hl.id === cc.id) { g.strokeStyle = C.pend; g.lineWidth = 2; g.strokeRect(X(ci) + 1, 1, c - 2, COL_HEAD - 2); g.lineWidth = 1; }
       const lv = this.levels.columns[cc.id];
       if (lv !== undefined) { g.fillStyle = C.on; g.fillRect(X(ci) + 1, COL_HEAD - METER - 1, (c - 2) * this.meter(lv), METER); }
     }
