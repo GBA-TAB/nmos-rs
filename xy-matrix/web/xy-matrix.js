@@ -9,7 +9,16 @@
 //   <xy-matrix></xy-matrix> + el.receive(msg) / 'xy-send' events          the page's transport
 //
 // Colours: the page may set --xy-bg, --xy-fg, --xy-line, --xy-head, --xy-on, --xy-lock, --xy-loop,
-// --xy-pending, --xy-dim on the element (they win over the component's own light / dark defaults).
+// --xy-pending, --xy-dim on the element (they win over the component's own light / dark defaults),
+// and --xy-matrix (swap badges and the outline of a header whose channels a map moved).
+//
+// Decorations (channel identity, Intercom docs/xy-model.md): a page may hand
+// `decorate({rows: {id: d}, columns: {id: d}})` (or a `{type: "decorations", ...}` message), where d
+// is `{name?, badge?, outline?, presence?, title?}`: a name drawn instead of the label (the origin
+// name), a badge in the matrix colour ("3→1"), an outline in it, the presence mark ("present" |
+// "silent" | "partial" | "fault"; absent: the row's `active` dot) and a tooltip. A header click
+// dispatches `xy-head` {side: "r" | "c", id}; a listener that calls preventDefault() keeps the
+// component's own side list closed (the page shows its own, a trace).
 // Attributes: src, matrix (id to subscribe, default the node's), meters, lock-mode, me (this
 // client's owner string: points set by anyone else get the owner's dot), cell (px, default 22).
 // Properties: matrix (the copy), lockMode, receive(msg), set(points), cellRect(row, col).
@@ -22,7 +31,7 @@
 const CSS = `
 :host { display: block; position: relative; font: 12px system-ui, sans-serif; color: var(--xy-fg, #c9d1d9);
   --xy-bg: #0d1117; --xy-line: #30363d; --xy-on: #3fb950; --xy-lock: #d29922; --xy-loop: #f85149;
-  --xy-pending: #58a6ff; --xy-dim: #484f58; --xy-head: #161b22; }
+  --xy-pending: #58a6ff; --xy-dim: #484f58; --xy-head: #161b22; --xy-matrix: #0ea5e9; }
 @media (prefers-color-scheme: light) { :host { --xy-fg: #1f2328; --xy-bg: #ffffff; --xy-line: #d0d7de;
   --xy-head: #f6f8fa; --xy-dim: #afb8c1; --xy-on: #1a7f37; } }
 .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 4px 0 6px; }
@@ -88,6 +97,7 @@ class XyMatrix extends HTMLElement {
     this.pending = new Set();   // row\0col with a set sent
     this.waiting = new Map();   // set id -> points
     this.levels = { rows: {}, columns: {} };
+    this.deco = { rows: {}, columns: {} };
     this.vr = []; this.vc = []; // visible rows / columns (after the filter)
     this.cursor = { r: 0, c: 0 };
     this.drag = null;
@@ -161,6 +171,7 @@ class XyMatrix extends HTMLElement {
       case 'delta': if (!this.applyDelta(msg)) this.subscribe(); break;
       case 'reply': this.reply(msg); break;
       case 'meters': this.levels = { rows: msg.rows || {}, columns: msg.columns || {} }; this.draw(); break;
+      case 'decorations': this.decorate(msg); break;
     }
   }
 
@@ -235,7 +246,16 @@ class XyMatrix extends HTMLElement {
     this.colById = new Map(this.m.columns.map((c) => [c.id, c]));
   }
 
-  label(side, id) { return (side === 'r' ? this.rowById : this.colById)?.get(id)?.label || id; }
+  label(side, id) {
+    const d = (side === 'r' ? this.deco.rows : this.deco.columns)[id];
+    return d?.name || (side === 'r' ? this.rowById : this.colById)?.get(id)?.label || id;
+  }
+
+  /** Names, badges, outlines, presence and tooltips per row and column (see the header). */
+  decorate(d) {
+    this.deco = { rows: (d && d.rows) || {}, columns: (d && d.columns) || {} };
+    this.draw();
+  }
 
   refilter() {
     if (!this.m) return;
@@ -415,19 +435,36 @@ class XyMatrix extends HTMLElement {
     g.fillStyle = C.fg; g.textBaseline = 'middle';
     g.save(); g.beginPath(); g.rect(0, COL_HEAD, ROW_HEAD, H - COL_HEAD); g.clip();
     if (c >= 9) for (let r = r0; r < r1; r++) {
-      const rr = this.vr[r], y = Y(r) + c / 2;
-      g.fillStyle = rr.active ? C.on : C.dim; g.beginPath(); g.arc(9, y, 3, 0, 7); g.fill();
-      g.fillStyle = C.fg; g.fillText(this.fit(g, rr.label + (rr.detail ? '  ' + rr.detail : ''), ROW_HEAD - 30), 18, y);
+      const rr = this.vr[r], y = Y(r) + c / 2, d = this.deco.rows[rr.id];
+      const mark = this.presence(d, rr, C);
+      if (mark) { g.fillStyle = mark; g.beginPath(); g.arc(9, y, 3, 0, 7); g.fill(); }
+      let room = ROW_HEAD - 30;
+      if (d?.badge) {
+        const bw = g.measureText(d.badge).width;
+        g.fillStyle = C.matrix; g.fillText(d.badge, ROW_HEAD - METER - 6 - bw, y);
+        room -= bw + 6;
+      }
+      g.fillStyle = C.fg; g.fillText(this.fit(g, (d?.name || rr.label) + (rr.detail ? '  ' + rr.detail : ''), room), 18, y);
+      if (d?.outline) { g.strokeStyle = C.matrix; g.lineWidth = 1; g.strokeRect(1.5, Y(r) + 1.5, ROW_HEAD - 3, c - 3); }
       const lv = this.levels.rows[rr.id];
       if (lv !== undefined) { g.fillStyle = C.on; g.fillRect(ROW_HEAD - METER - 2, Y(r) + c - (c - 2) * this.meter(lv) - 1, METER, (c - 2) * this.meter(lv)); }
     }
     g.restore();
     g.save(); g.beginPath(); g.rect(ROW_HEAD, 0, W - ROW_HEAD, COL_HEAD); g.clip();
     if (c >= 9) for (let ci = c0; ci < c1; ci++) {
-      const cc = this.vc[ci];
+      const cc = this.vc[ci], d = this.deco.columns[cc.id];
       g.save(); g.translate(X(ci) + c / 2, COL_HEAD - 6); g.rotate(-Math.PI / 2);
-      g.fillStyle = C.fg; g.fillText(this.fit(g, cc.label + (cc.detail ? '  ' + cc.detail : ''), COL_HEAD - 14), 0, 0);
+      let room = COL_HEAD - 14, x0 = 0;
+      const mark = this.presence(d, cc, C);
+      if (mark) { g.fillStyle = mark; g.beginPath(); g.arc(3, 0, 3, 0, 7); g.fill(); x0 = 10; room -= 10; }
+      if (d?.badge) {
+        const bw = g.measureText(d.badge).width;
+        g.fillStyle = C.matrix; g.fillText(d.badge, COL_HEAD - 10 - bw, 0);
+        room -= bw + 6;
+      }
+      g.fillStyle = C.fg; g.fillText(this.fit(g, (d?.name || cc.label) + (cc.detail ? '  ' + cc.detail : ''), room), x0, 0);
       g.restore();
+      if (d?.outline) { g.strokeStyle = C.matrix; g.lineWidth = 1; g.strokeRect(X(ci) + 1.5, 1.5, c - 3, COL_HEAD - 3); }
       const lv = this.levels.columns[cc.id];
       if (lv !== undefined) { g.fillStyle = C.on; g.fillRect(X(ci) + 1, COL_HEAD - METER - 1, (c - 2) * this.meter(lv), METER); }
     }
@@ -443,8 +480,21 @@ class XyMatrix extends HTMLElement {
     const cs = getComputedStyle(this);
     const col = (v) => cs.getPropertyValue(v).trim();
     this.C = { bg: col('--xy-bg'), line: col('--xy-line'), on: col('--xy-on'), lock: col('--xy-lock'), loop: col('--xy-loop'),
-      pend: col('--xy-pending'), dim: col('--xy-dim'), head: col('--xy-head'), fg: cs.color };
+      pend: col('--xy-pending'), dim: col('--xy-dim'), head: col('--xy-head'), matrix: col('--xy-matrix'), fg: cs.color };
     return this.C;
+  }
+
+  /** A header's mark: the decoration's presence (the system tab's colours), else the row's own
+   *  `active` dot; null: no mark (not connected, no monitor). */
+  presence(d, x, C) {
+    switch (d?.presence) {
+      case 'present': return '#22c55e';
+      case 'silent': return C.dim;
+      case 'partial': return '#f59e0b';
+      case 'fault': return '#dc3545';
+      case 'none': return null;
+      default: return x.active !== undefined ? (x.active ? C.on : C.dim) : (d ? null : C.dim);
+    }
   }
 
   meter(db) { return Math.max(0, Math.min(1, (db + 60) / 60)); }
@@ -462,7 +512,12 @@ class XyMatrix extends HTMLElement {
     if (e.button !== 0) return;
     const h = this.hit(...this.local(e));
     if (!h) return;
-    if (h.head) { this.side(h.head, h.head === 'r' ? this.vr[h.r].id : this.vc[h.c].id); return; }
+    if (h.head) {
+      const id = h.head === 'r' ? this.vr[h.r].id : this.vc[h.c].id;
+      const ev = new CustomEvent('xy-head', { detail: { side: h.head, id }, cancelable: true });
+      if (this.dispatchEvent(ev)) this.side(h.head, id);
+      return;
+    }
     e.preventDefault();
     this.$('.scroll').focus();
     this.cursor = { r: h.r, c: h.c };
@@ -475,9 +530,22 @@ class XyMatrix extends HTMLElement {
     const h = this.hit(x, y);
     if (this.drag && h && !h.head) { this.drag.to = h; this.draw(); }
     const tip = this.$('.tip');
+    const place = () => {
+      tip.style.left = Math.min(x + 14, this.$('.scroll').clientWidth - 200) + this.$('.scroll').scrollLeft + 'px';
+      tip.style.top = y + 14 + this.$('.scroll').scrollTop + 'px';
+      tip.classList.remove('hidden');
+    };
+    if (h && h.head && !this.drag) {
+      const id = h.head === 'r' ? this.vr[h.r].id : this.vc[h.c].id;
+      const d = (h.head === 'r' ? this.deco.rows : this.deco.columns)[id];
+      if (!d?.title) { tip.classList.add('hidden'); return; }
+      tip.textContent = d.title;
+      place();
+      return;
+    }
     if (!h || h.head || this.drag) { tip.classList.add('hidden'); return; }
     const rr = this.vr[h.r], cc = this.vc[h.c], p = this.index.get(key(rr.id, cc.id));
-    let t = `${rr.label} → ${cc.label}`;
+    let t = `${this.label('r', rr.id)} → ${this.label('c', cc.id)}`;
     if (p) t += `\n${p.owner}${p.locked ? ', locked' : ''}${p.provenance ? ': ' + p.provenance : ''}${p.state ? ' [' + p.state + ']' : ''}${typeof p.gain_db === 'number' ? '\n' + p.gain_db + ' dB' : p.gain_db === '-inf' ? '\nmuted' : ''}`;
     if ((this.m.rules || {}).exclude_self && rr.owner && rr.owner === cc.owner) t += '\nown signal';
     tip.textContent = t;
