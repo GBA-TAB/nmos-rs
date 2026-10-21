@@ -35,5 +35,5 @@ mod store;
 mod time;
 
 pub use api::BASE;
-pub use model::{Activation, ChannelMap, Device, Entry, Input, Map, Output, Parent};
+pub use model::{Activation, ChannelMap, Device, Entry, Input, Map, Output, Parent, RENDER_TAG};
 pub use time::tai_now;

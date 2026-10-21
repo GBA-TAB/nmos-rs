@@ -54,6 +54,9 @@ pub type Entry = Option<(String, usize)>;
 /// Output id -> one entry per output channel.
 pub type Map = BTreeMap<String, Vec<Entry>>;
 
+/// The IS-04 device tag naming the IS-08 outputs that render when unmapped ([`ChannelMap::tags`]).
+pub const RENDER_TAG: &str = "urn:x-mxl:tag:is08-render/v1.0";
+
 /// What a function implements to have IS-08.
 pub trait Device: Send + Sync + 'static {
     fn inputs(&self) -> Vec<Input>;
@@ -74,6 +77,13 @@ pub trait Device: Send + Sync + 'static {
     fn capacity(&self, output: &str) -> Option<usize> {
         let _ = output;
         None
+    }
+    /// The outputs whose unmapped channels are a rendering of the input (a listener's ears: its
+    /// choice rendered to stereo with EAR; a station monitor's downmix), not the same input
+    /// channel. A controller tracing where a channel comes from (the router's channel identity)
+    /// reads it as "rendered from", not as identity. Default: none (unmapped = identity).
+    fn renders(&self) -> Vec<String> {
+        Vec::new()
     }
 }
 
@@ -171,13 +181,27 @@ impl ChannelMap {
             (0, _) => "pre-tx",
             _ => "both",
         };
-        json!({
+        let renders = self.device.renders();
+        let mut d = json!({
             "side": side,
             "inputs": inputs.len(),
             "outputs": outputs.len(),
             "slots": outputs.iter().map(|o| o.channels.len()).sum::<usize>(),
             "api": format!("{}/", crate::BASE),
-        })
+        });
+        // only the outputs that render when unmapped; every other one is identity
+        if !renders.is_empty() {
+            d["unmapped"] = Value::Object(renders.into_iter().map(|o| (o, json!("render"))).collect());
+        }
+        d
+    }
+
+    /// The IS-04 device tag that declares the outputs rendering when unmapped
+    /// ([`Device::renders`]): `{"urn:x-mxl:tag:is08-render/v1.0": [output ids]}`, empty when none.
+    /// A device adds it to its `tags`; the router reads it from the registry.
+    pub fn tags(&self) -> Value {
+        let renders = self.device.renders();
+        if renders.is_empty() { json!({}) } else { json!({ RENDER_TAG: renders }) }
     }
 
     /// Sets one output channel (`None`: unmapped) at once: what a function's own UI calls.
@@ -415,10 +439,38 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn the_descriptor_block_follows_the_device() {
         let map = ChannelMap::new(Fake::new(), None);
+        // nothing renders by default: no unmapped block, no tag
+        assert!(map.descriptor().get("unmapped").is_none());
+        assert_eq!(map.tags(), json!({}));
         let d = map.descriptor();
         assert_eq!(d["side"], "post-rx");
         assert_eq!((d["inputs"].as_u64(), d["outputs"].as_u64(), d["slots"].as_u64()), (Some(2), Some(1), Some(4)));
         assert_eq!(d["api"], format!("{}/", crate::BASE));
+    }
+
+    /// The Fake, whose pool renders when unmapped (as a listener's ears do).
+    struct Rendering(Arc<Fake>);
+    impl Device for Rendering {
+        fn inputs(&self) -> Vec<Input> {
+            self.0.inputs()
+        }
+        fn outputs(&self) -> Vec<Output> {
+            self.0.outputs()
+        }
+        fn apply(&self, map: &Map) -> Result<(), String> {
+            self.0.apply(map)
+        }
+        fn renders(&self) -> Vec<String> {
+            self.0.outputs().into_iter().map(|o| o.id).collect()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_device_that_renders_declares_it_in_the_descriptor_and_a_tag() {
+        let map = ChannelMap::new(Arc::new(Rendering(Fake::new())), None);
+        let out = map.device.outputs()[0].id.clone();
+        assert_eq!(map.descriptor()["unmapped"][&out], "render");
+        assert_eq!(map.tags()[RENDER_TAG], json!([out]));
     }
 
     #[tokio::test]
