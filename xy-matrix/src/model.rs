@@ -168,12 +168,16 @@ pub struct Common {
     pub nmos: Option<NmosRef>,
 }
 
-/// An NMOS sender's or receiver's channels: `channels` of them from `channel` (0-based), so a
-/// stereo row maps both of its channels.
+/// An NMOS sender's or receiver's channels, or an IS-08 output's: `channels` of them from
+/// `channel` (0-based), so a stereo row maps both of its channels.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NmosRef {
     pub kind: NmosKind,
+    /// The sender's or receiver's id; an IS-08 output's own id (unique within its device).
     pub id: String,
+    /// The IS-04 device of an `is08Output` (absent for a sender or receiver).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
     #[serde(default)]
     pub channel: u32,
     #[serde(default = "one")]
@@ -189,6 +193,10 @@ fn one() -> u32 {
 pub enum NmosKind {
     Sender,
     Receiver,
+    /// A post-RX pool slot (the audiomixer's app input grid): the index joins it to the device's
+    /// IS-08 map.
+    #[serde(rename = "is08Output")]
+    Is08Output,
 }
 
 /// A crosspoint.
@@ -494,7 +502,9 @@ mod tests {
             r#"{"id":"input:in-a#0","label":"In A","nmos":{"kind":"receiver","id":"9b1c","channel":2,"channels":2}}"#,
         )
         .unwrap();
-        assert_eq!(r.common.nmos, Some(NmosRef { kind: NmosKind::Receiver, id: "9b1c".into(), channel: 2, channels: 2 }));
+        assert_eq!(r.common.nmos, Some(NmosRef { kind: NmosKind::Receiver, id: "9b1c".into(), device: None, channel: 2, channels: 2 }));
+        let o: Row = serde_json::from_str(r#"{"id":"app-input#3","label":"App input 4","nmos":{"kind":"is08Output","id":"app-input-grid","device":"d1","channel":3}}"#).unwrap();
+        assert_eq!(o.common.nmos.as_ref().map(|n| (n.kind, n.device.as_deref())), Some((NmosKind::Is08Output, Some("d1"))));
         // one channel by default; absent when not set
         let r: Row = serde_json::from_str(r#"{"id":"x","label":"X","nmos":{"kind":"sender","id":"s"}}"#).unwrap();
         assert_eq!(r.common.nmos.as_ref().map(|n| (n.channel, n.channels)), Some((0, 1)));
