@@ -160,6 +160,35 @@ pub struct Common {
     /// not this matrix's: what [`crate::affinity`] and [`crate::move_impact`] follow across pods.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub function: Option<String>,
+    /// The NMOS resource and channels this row or column is, where it is one (Intercom
+    /// `docs/xy-model.md`, "Channel identity"): the router's channel index joins the app matrix to
+    /// the IS-05 / IS-08 graph through it. None: internal to the app (a track, a bus), walked
+    /// through by the matrix's own `map` and `sum` points.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nmos: Option<NmosRef>,
+}
+
+/// An NMOS sender's or receiver's channels: `channels` of them from `channel` (0-based), so a
+/// stereo row maps both of its channels.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NmosRef {
+    pub kind: NmosKind,
+    pub id: String,
+    #[serde(default)]
+    pub channel: u32,
+    #[serde(default = "one")]
+    pub channels: u32,
+}
+
+fn one() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NmosKind {
+    Sender,
+    Receiver,
 }
 
 /// A crosspoint.
@@ -452,5 +481,24 @@ pub(crate) mod gain {
             serde_json::Value::String(s) if s == "-inf" => Ok(Some(f64::NEG_INFINITY)),
             other => Err(D::Error::custom(format!("gain_db: a number, null or \"-inf\", not {other}"))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_says_which_nmos_channels_it_is() {
+        let r: Row = serde_json::from_str(
+            r#"{"id":"input:in-a#0","label":"In A","nmos":{"kind":"receiver","id":"9b1c","channel":2,"channels":2}}"#,
+        )
+        .unwrap();
+        assert_eq!(r.common.nmos, Some(NmosRef { kind: NmosKind::Receiver, id: "9b1c".into(), channel: 2, channels: 2 }));
+        // one channel by default; absent when not set
+        let r: Row = serde_json::from_str(r#"{"id":"x","label":"X","nmos":{"kind":"sender","id":"s"}}"#).unwrap();
+        assert_eq!(r.common.nmos.as_ref().map(|n| (n.channel, n.channels)), Some((0, 1)));
+        let plain = serde_json::to_value(Row { id: "t".into(), label: "T".into(), ..Row::default() }).unwrap();
+        assert!(plain.get("nmos").is_none());
     }
 }
