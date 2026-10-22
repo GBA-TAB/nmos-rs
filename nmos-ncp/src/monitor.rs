@@ -149,6 +149,15 @@ impl Monitor {
         self.ncp.set_internal(self.oid, (4, 10), source.map_or(Value::Null, |s| json!(s)));
     }
 
+    /// The clock (mxl-stack `docs/PTP-HARDENING.md` 1.1, from `mxl_function::clock`): the source
+    /// (4p10, the grandmaster while locked) first, then the status and message (4p7/4p8), so a
+    /// controller notified of the status reads the matching source. A leg that doesn't use the
+    /// clock passes `Status::Inactive` (NotUsed) and no source.
+    pub fn set_clock(&self, status: Status, message: Option<&str>, source: Option<&str>) {
+        self.set_sync_source(source);
+        self.set_status(Domain::Synchronization, status, message);
+    }
+
     /// BCP-008: Inactive while the receiver is not connected / the sender not transmitting,
     /// else the worst of the domains (a link's AllUp counts as Healthy, NotUsed sync as nothing).
     fn update_overall(&self) {
@@ -291,6 +300,19 @@ mod tests {
         // a controller sets the presence floor
         assert_eq!(d.invoke(m.oid, (1, 2), &json!({ "id": { "level": 5, "index": 3 }, "value": -50.0 })).status, 200);
         assert_eq!(m.presence_settings(), (-50.0, 2000));
+    }
+
+    #[test]
+    fn the_clock_sets_source_status_message_and_counts_a_grandmaster_change() {
+        let d = device();
+        let m = d.add_monitor(Kind::Sender, "tx", "id", 2);
+        let get = |p: (i64, i64)| d.invoke(m.oid, (1, 1), &json!({ "id": { "level": p.0, "index": p.1 } })).value.unwrap();
+        m.set_clock(Status::Healthy, Some("locked to d0-a4-b1-ff-fe-00-20-db, offset 12 ns"), Some("d0-a4-b1-ff-fe-00-20-db"));
+        assert_eq!((get((4, 7)), get((4, 9)), get((4, 10))), (json!(1), json!(0), json!("d0-a4-b1-ff-fe-00-20-db")));
+        m.set_clock(Status::PartiallyHealthy, Some("grandmaster changed"), Some("64-9d-99-ff-fe-35-84-68"));
+        assert_eq!((get((4, 7)), get((4, 8)), get((4, 9)), get((4, 10))), (json!(2), json!("grandmaster changed"), json!(1), json!("64-9d-99-ff-fe-35-84-68")));
+        m.set_clock(Status::PartiallyHealthy, Some("clock in holdover"), None);
+        assert_eq!((get((4, 9)), get((4, 10))), (json!(1), Value::Null));
     }
 
     #[test]
