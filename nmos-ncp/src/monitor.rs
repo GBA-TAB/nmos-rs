@@ -160,6 +160,23 @@ impl Monitor {
         self.set_status(Domain::Synchronization, status, message);
     }
 
+    /// Another IS-04 resource this monitor covers (`NcTouchpointNmos`, 1p7): one monitor per leg
+    /// may name both ids of a stream, e.g. a bridge's 2110 receiver and the MXL sender it feeds
+    /// (the IS-12 profile's C-CTL-3). `resource_type` is "sender" or "receiver".
+    pub fn add_touchpoint(&self, resource_type: &str, resource_id: &str) {
+        let t = json!({ "contextNamespace": "x-nmos", "resource": { "resourceType": resource_type, "id": resource_id } });
+        let mut g = self.ncp.inner.lock().unwrap();
+        let Some(o) = g.objects.get_mut(&self.oid) else { return };
+        let list = o.touchpoints.as_array_mut();
+        let Some(list) = list else { return };
+        if list.contains(&t) {
+            return;
+        }
+        list.push(t);
+        drop(g);
+        self.ncp.changed(self.oid, (1, 7));
+    }
+
     /// The clock's detail (`clock`, 5p6, an `MaClockStatus`; `mxl_function::clock::Poll::detail`),
     /// or null on a leg that doesn't use the clock.
     pub fn set_clock_detail(&self, detail: Option<&Value>) {
@@ -313,6 +330,17 @@ mod tests {
         // a controller sets the presence floor
         assert_eq!(d.invoke(m.oid, (1, 2), &json!({ "id": { "level": 5, "index": 3 }, "value": -50.0 })).status, 200);
         assert_eq!(m.presence_settings(), (-50.0, 2000));
+    }
+
+    #[test]
+    fn a_monitor_names_both_legs_of_a_stream() {
+        let d = device();
+        let m = d.add_monitor(Kind::Receiver, "s00-in", "rx-2110", 2);
+        m.add_touchpoint("sender", "tx-mxl");
+        m.add_touchpoint("sender", "tx-mxl"); // once
+        let tp = d.invoke(m.oid, (1, 1), &json!({ "id": { "level": 1, "index": 7 } })).value.unwrap();
+        let ids: Vec<_> = tp.as_array().unwrap().iter().map(|t| (t["resource"]["resourceType"].as_str().unwrap(), t["resource"]["id"].as_str().unwrap())).collect();
+        assert_eq!(ids, [("receiver", "rx-2110"), ("sender", "tx-mxl")]);
     }
 
     #[test]
