@@ -45,6 +45,7 @@ impl Ncp {
             props,
             members: Vec::new(),
             counters: Default::default(),
+            counter_totals: Default::default(),
             matrix: None,
         };
         let oid = g.next_oid;

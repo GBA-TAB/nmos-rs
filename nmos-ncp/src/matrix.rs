@@ -78,6 +78,7 @@ impl Ncp {
             props: Default::default(),
             members: Vec::new(),
             counters: Default::default(),
+            counter_totals: Default::default(),
             matrix: Some(Slot { set, last: None }),
         };
         // NcWorker.enabled

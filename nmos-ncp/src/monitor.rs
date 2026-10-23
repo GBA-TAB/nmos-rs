@@ -113,6 +113,7 @@ impl Ncp {
             props,
             members: Vec::new(),
             counters: Default::default(),
+            counter_totals: Default::default(),
             matrix: None,
         };
         let oid = self.add_object(o);
@@ -220,14 +221,24 @@ impl Monitor {
 
     /// Receiver: lost (`GetLostPacketCounters`, 4m1) or late (4m2) packet counters; sender:
     /// transmission errors (`GetTransmissionErrorCounters`, 4m1).
+    /// A counter method's answer, from the application's running totals: each value is published
+    /// relative to the total at the last ResetCountersAndMessages (a total that went down, e.g.
+    /// after a pipeline restart, starts the count afresh).
     pub fn set_counters(&self, method_index: i64, counters: &[Counter]) {
+        let mut g = self.ncp.inner.lock().unwrap();
+        let Some(o) = g.objects.get_mut(&self.oid) else { return };
         let list: Vec<Value> = counters
             .iter()
-            .map(|c| json!({ "name": c.name, "value": c.value, "description": c.description }))
+            .map(|c| {
+                let (last, base) = o.counter_totals.entry(format!("4.{method_index}:{}", c.name)).or_insert((c.value, 0));
+                if c.value < *base {
+                    *base = 0;
+                }
+                *last = c.value;
+                json!({ "name": c.name, "value": c.value - *base, "description": c.description })
+            })
             .collect();
-        if let Some(o) = self.ncp.inner.lock().unwrap().objects.get_mut(&self.oid) {
-            o.counters.insert((4, method_index), list);
-        }
+        o.counters.insert((4, method_index), list);
     }
 
     pub fn remove(&self) {
@@ -327,6 +338,11 @@ mod tests {
         assert_eq!(d.invoke(m.oid, (4, 1), &json!({})).value.unwrap()[0]["value"], 7);
         assert_eq!(d.invoke(m.oid, (4, 3), &json!({})).status, 200); // ResetCountersAndMessages
         assert_eq!(d.invoke(m.oid, (4, 1), &json!({})).value.unwrap(), json!([]));
+        // the application keeps passing its running total: after the reset it counts from there
+        m.set_counters(1, &[Counter { name: "lost".into(), value: 7, description: "sequence gaps".into() }]);
+        assert_eq!(d.invoke(m.oid, (4, 1), &json!({})).value.unwrap()[0]["value"], 0);
+        m.set_counters(1, &[Counter { name: "lost".into(), value: 10, description: "sequence gaps".into() }]);
+        assert_eq!(d.invoke(m.oid, (4, 1), &json!({})).value.unwrap()[0]["value"], 3);
         // a controller sets the presence floor
         assert_eq!(d.invoke(m.oid, (1, 2), &json!({ "id": { "level": 5, "index": 3 }, "value": -50.0 })).status, 200);
         assert_eq!(m.presence_settings(), (-50.0, 2000));

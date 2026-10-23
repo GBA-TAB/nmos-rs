@@ -105,6 +105,10 @@ pub(crate) struct Object {
     pub members: Vec<u64>,
     /// A monitor's counter methods' current answers, by method id.
     pub counters: BTreeMap<(i64, i64), Vec<Value>>,
+    /// Per counter (`<method level>.<index>:<name>`): the application's last running total and
+    /// the total at the last ResetCountersAndMessages. The counters published are relative to it,
+    /// so a reset zeroes them even though the application keeps passing its running totals.
+    pub counter_totals: BTreeMap<String, (u64, u64)>,
     /// A matrix's control and its last published state (matrix.rs).
     pub matrix: Option<crate::matrix::Slot>,
 }
@@ -134,6 +138,7 @@ fn obj(class_id: &[i64], role: &str, owner: Option<u64>) -> Object {
         props: BTreeMap::new(),
         members: Vec::new(),
         counters: BTreeMap::new(),
+        counter_totals: BTreeMap::new(),
         matrix: None,
     }
 }
@@ -351,6 +356,10 @@ impl Ncp {
                 let o = g.objects.get_mut(&oid).unwrap();
                 if name == "ResetCountersAndMessages" {
                     o.counters.clear();
+                    // from now on, each counter counts from the total it had at this reset
+                    for (last, base) in o.counter_totals.values_mut() {
+                        *base = *last;
+                    }
                     for idx in [2, 3, 5, 6, 8, 9, 12, 13] {
                         let p = (4, idx);
                         if o.props.contains_key(&p) {
