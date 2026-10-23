@@ -84,6 +84,7 @@ pub const DATATYPES: &[&str] = &[
     include_str!("../spec/ms-05-02/datatypes/NcUri.json"),
     include_str!("../spec/ms-05-02/datatypes/NcUuid.json"),
     include_str!("../spec/ms-05-02/datatypes/NcVersionCode.json"),
+    include_str!("../spec/vendor/datatypes/MaClockStatus.json"),
     include_str!("../spec/vendor/datatypes/MaMatrixChannelPair.json"),
     include_str!("../spec/vendor/datatypes/MaMatrixColumn.json"),
     include_str!("../spec/vendor/datatypes/MaMatrixColumnKind.json"),

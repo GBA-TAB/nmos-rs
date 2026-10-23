@@ -80,6 +80,20 @@
       "isSequence": false,
       "isDeprecated": false,
       "constraints": null
+    },
+    {
+      "description": "The host clock this monitor's leg is timed on, beyond 4p7-4p10 (mxl-stack docs/PTP-HARDENING.md 1.2): null on a leg that doesn't use the clock, or before the host's clock status was read. Refreshed on a change of state, else at most every 10 s",
+      "id": {
+        "level": 5,
+        "index": 6
+      },
+      "name": "clock",
+      "typeName": "MaClockStatus",
+      "isReadOnly": true,
+      "isNullable": true,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
     }
   ],
   "methods": [],

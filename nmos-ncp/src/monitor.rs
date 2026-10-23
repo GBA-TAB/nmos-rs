@@ -100,6 +100,7 @@ impl Ncp {
         props.insert((5, 3), json!(-60.0));
         props.insert((5, 4), json!(2000));
         props.insert((5, 5), json!(channels));
+        props.insert((5, 6), Value::Null); // clock (MaClockStatus)
         let o = Object {
             class_id: class.to_vec(),
             role: role.to_string(),
@@ -156,6 +157,12 @@ impl Monitor {
     pub fn set_clock(&self, status: Status, message: Option<&str>, source: Option<&str>) {
         self.set_sync_source(source);
         self.set_status(Domain::Synchronization, status, message);
+    }
+
+    /// The clock's detail (`clock`, 5p6, an `MaClockStatus`; `mxl_function::clock::Poll::detail`),
+    /// or null on a leg that doesn't use the clock.
+    pub fn set_clock_detail(&self, detail: Option<&Value>) {
+        self.ncp.set_internal(self.oid, (5, 6), detail.cloned().unwrap_or(Value::Null));
     }
 
     /// BCP-008: Inactive while the receiver is not connected / the sender not transmitting,

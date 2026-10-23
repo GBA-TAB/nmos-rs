@@ -1,0 +1,89 @@
+{
+  "description": "Proposal: the host clock as a function or host reports it, beyond what BCP-008's synchronization properties carry (mxl-stack docs/PTP-HARDENING.md 1.2). Filled from the host's .clock-status.json",
+  "name": "MaClockStatus",
+  "type": 2,
+  "constraints": null,
+  "parentType": null,
+  "fields": [
+    {
+      "name": "portState",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "description": "The host's PTP port state: SLAVE, UNCALIBRATED, LISTENING, FAULTY, or HOLD (on hold, section 5)",
+      "constraints": null
+    },
+    {
+      "name": "offsetNs",
+      "typeName": "NcInt64",
+      "isNullable": true,
+      "isSequence": false,
+      "description": "The last offset from the master in ns, null when none is selected",
+      "constraints": null
+    },
+    {
+      "name": "gmClockClass",
+      "typeName": "NcUint16",
+      "isNullable": true,
+      "isSequence": false,
+      "description": "The grandmaster's clockClass (6 GPS-locked, 248 free-running default), null when none is selected",
+      "constraints": null
+    },
+    {
+      "name": "gmClockAccuracy",
+      "typeName": "NcUint16",
+      "isNullable": true,
+      "isSequence": false,
+      "description": "The grandmaster's clockAccuracy, null when none is selected",
+      "constraints": null
+    },
+    {
+      "name": "timeTraceable",
+      "typeName": "NcBoolean",
+      "isNullable": false,
+      "isSequence": false,
+      "description": "The grandmaster says its time is traceable (to TAI/UTC)",
+      "constraints": null
+    },
+    {
+      "name": "parentPortIdentity",
+      "typeName": "NcString",
+      "isNullable": true,
+      "isSequence": false,
+      "description": "The port this host takes time from (a boundary clock's port, or the grandmaster's), null when none is selected",
+      "constraints": null
+    },
+    {
+      "name": "gmChangedAt",
+      "typeName": "NcInt64",
+      "isNullable": true,
+      "isSequence": false,
+      "description": "When the grandmaster last changed, TAI ns, null until the first lock",
+      "constraints": null
+    },
+    {
+      "name": "taiOffset",
+      "typeName": "NcInt32",
+      "isNullable": false,
+      "isSequence": false,
+      "description": "The kernel's TAI offset in s (0: unset, grains 37 s off)",
+      "constraints": null
+    },
+    {
+      "name": "holdReason",
+      "typeName": "NcString",
+      "isNullable": true,
+      "isSequence": false,
+      "description": "Why the host is on hold, null when not on hold",
+      "constraints": null
+    },
+    {
+      "name": "updatedAt",
+      "typeName": "NcInt64",
+      "isNullable": true,
+      "isSequence": false,
+      "description": "When the host last wrote the clock status, TAI ns",
+      "constraints": null
+    }
+  ]
+}

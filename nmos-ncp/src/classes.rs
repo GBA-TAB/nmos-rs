@@ -188,4 +188,17 @@ mod tests {
         assert_eq!(r.property(&[1, 2, 2, 1, 0, 1], 4, 11).unwrap()["name"], "streamStatus");
         assert_eq!(r.method(&[1, 2, 2, 1], 1, 1).unwrap()["name"], "Get");
     }
+
+    #[test]
+    fn every_type_a_class_names_is_known() {
+        let r = registry();
+        for id in [[1, 2, 2, 1, 0, 1], [1, 2, 2, 2, 0, 1]] {
+            let d = r.class_descriptor(&id, true).unwrap();
+            for p in d["properties"].as_array().unwrap() {
+                let t = p["typeName"].as_str().unwrap_or("");
+                assert!(t.is_empty() || r.datatype_descriptor(t, false).is_some(), "{id:?} {}: {t} unknown", p["name"]);
+            }
+        }
+        assert_eq!(r.property(&[1, 2, 2, 2, 0, 1], 5, 6).unwrap()["typeName"], "MaClockStatus");
+    }
 }
