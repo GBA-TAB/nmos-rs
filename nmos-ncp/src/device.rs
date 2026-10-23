@@ -111,7 +111,9 @@ pub(crate) struct Object {
 
 pub(crate) struct Inner {
     pub objects: BTreeMap<u64, Object>,
-    next_oid: u64,
+    pub(crate) next_oid: u64,
+    /// The device's health object (health.rs), once there is a monitor.
+    pub health: Option<u64>,
 }
 
 /// The device's model, shared by the application (which feeds its monitors) and the control
@@ -164,7 +166,7 @@ impl Ncp {
         objects.insert(DEVICE_MANAGER_OID, dm);
         objects.insert(CLASS_MANAGER_OID, obj(CLASS_CLASS_MANAGER, "ClassManager", Some(ROOT_OID)));
         let (changes, _) = broadcast::channel(1024);
-        Ncp { inner: Arc::new(Mutex::new(Inner { objects, next_oid: 4 })), changes }
+        Ncp { inner: Arc::new(Mutex::new(Inner { objects, next_oid: 4, health: None })), changes }
     }
 
     pub fn subscribe_changes(&self) -> broadcast::Receiver<Change> {

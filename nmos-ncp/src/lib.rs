@@ -19,6 +19,7 @@
 
 pub mod classes;
 pub mod device;
+pub mod health;
 pub mod matrix;
 pub mod monitor;
 pub mod presence;

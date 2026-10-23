@@ -12,6 +12,7 @@ pub const CLASSES: &[&str] = &[
     include_str!("../spec/ms-05-02/classes/1.3.json"),
     include_str!("../spec/ms-05-02/classes/1.json"),
     include_str!("../spec/vendor/classes/1.2.0.1.json"),
+    include_str!("../spec/vendor/classes/1.2.2.0.4.json"),
     include_str!("../spec/vendor/classes/1.2.2.1.0.1.json"),
     include_str!("../spec/vendor/classes/1.2.2.2.0.1.json"),
 ];

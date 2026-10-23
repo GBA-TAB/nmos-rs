@@ -1,0 +1,114 @@
+{
+ "description": "A device's health in one object (mxl-orchestrator PROPOSAL-2026-10-23-GLOBAL-CATEGORIES-CONTROLLERS, C-CAT-7): the worst overallStatus of its receiver and sender monitors (Inactive ones left out; Inactive when all are), with counts per state and the worst monitor. A controller subscribes to this one object instead of every monitor, whose presence and peaks change every second. In the root block, role 'health'; it changes only when a monitor's overallStatus does",
+ "classId": [
+  1,
+  2,
+  2,
+  0,
+  4
+ ],
+ "name": "MaDeviceHealth",
+ "fixedRole": "health",
+ "properties": [
+  {
+   "description": "The receiver and sender monitors it rolls up",
+   "id": {
+    "level": 4,
+    "index": 1
+   },
+   "name": "monitorCount",
+   "typeName": "NcUint32",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "Monitors whose overallStatus is Inactive (not connected / not transmitting)",
+   "id": {
+    "level": 4,
+    "index": 2
+   },
+   "name": "inactiveCount",
+   "typeName": "NcUint32",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "Monitors that are Healthy",
+   "id": {
+    "level": 4,
+    "index": 3
+   },
+   "name": "healthyCount",
+   "typeName": "NcUint32",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "Monitors that are PartiallyHealthy",
+   "id": {
+    "level": 4,
+    "index": 4
+   },
+   "name": "partiallyHealthyCount",
+   "typeName": "NcUint32",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "Monitors that are Unhealthy",
+   "id": {
+    "level": 4,
+    "index": 5
+   },
+   "name": "unhealthyCount",
+   "typeName": "NcUint32",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "The role of the first monitor in the worst state (null when all are Healthy or Inactive)",
+   "id": {
+    "level": 4,
+    "index": 6
+   },
+   "name": "worstRole",
+   "typeName": "NcString",
+   "isReadOnly": true,
+   "isNullable": true,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "Its oid, to read or subscribe to that monitor",
+   "id": {
+    "level": 4,
+    "index": 7
+   },
+   "name": "worstOid",
+   "typeName": "NcOid",
+   "isReadOnly": true,
+   "isNullable": true,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  }
+ ],
+ "methods": [],
+ "events": []
+}

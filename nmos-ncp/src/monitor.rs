@@ -116,6 +116,7 @@ impl Ncp {
             matrix: None,
         };
         let oid = self.add_object(o);
+        self.update_health();
         Monitor { ncp: self.clone(), oid, kind }
     }
 }
@@ -175,11 +176,15 @@ impl Monitor {
         } else {
             [get(1), connection, get(7), get(11)].into_iter().max().unwrap_or(0)
         };
-        self.ncp.set_internal(self.oid, (3, 1), json!(overall));
+        if self.ncp.set_internal(self.oid, (3, 1), json!(overall)) {
+            self.ncp.update_health();
+        }
     }
 
     pub fn set_overall_message(&self, message: Option<&str>) {
-        self.ncp.set_internal(self.oid, (3, 2), message.map_or(Value::Null, |s| json!(s)));
+        if self.ncp.set_internal(self.oid, (3, 2), message.map_or(Value::Null, |s| json!(s))) {
+            self.ncp.update_health();
+        }
     }
 
     /// The per-channel presence and peaks (our extension); notified only when they change.
@@ -210,6 +215,7 @@ impl Monitor {
 
     pub fn remove(&self) {
         self.ncp.remove_object(self.oid);
+        self.ncp.update_health();
     }
 }
 
