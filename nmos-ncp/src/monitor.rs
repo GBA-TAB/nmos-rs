@@ -54,6 +54,12 @@ impl Domain {
     }
 }
 
+/// A touchpoint outside NMOS (MS-05-02 `NcTouchpointResource`): `context_namespace` names the
+/// application's namespace (e.g. `x-intercom-session`), `resource_type` and `id` the thing in it.
+pub fn touchpoint(context_namespace: &str, resource_type: &str, id: &str) -> Value {
+    json!({ "contextNamespace": context_namespace, "resource": { "resourceType": resource_type, "id": id } })
+}
+
 /// A counter (`NcCounter`).
 #[derive(Debug, Clone)]
 pub struct Counter {
@@ -159,6 +165,21 @@ impl Monitor {
     pub fn set_clock(&self, status: Status, message: Option<&str>, source: Option<&str>) {
         self.set_sync_source(source);
         self.set_status(Domain::Synchronization, status, message);
+    }
+
+    /// Replaces the monitor's touchpoints (1p7) with `touchpoints`, an array of MS-05-02
+    /// `NcTouchpoint`s: for a leg that isn't an IS-04 resource (a SIP call, a WebRTC client in
+    /// normal mode) a [`touchpoint`] in the application's own namespace instead of the
+    /// `x-nmos` one `add_monitor` writes. Notified only when it changes.
+    pub fn set_touchpoints(&self, touchpoints: Value) {
+        let mut g = self.ncp.inner.lock().unwrap();
+        let Some(o) = g.objects.get_mut(&self.oid) else { return };
+        if o.touchpoints == touchpoints {
+            return;
+        }
+        o.touchpoints = touchpoints;
+        drop(g);
+        self.ncp.changed(self.oid, (1, 7));
     }
 
     /// Another IS-04 resource this monitor covers (`NcTouchpointNmos`, 1p7): one monitor per leg
@@ -346,6 +367,15 @@ mod tests {
         // a controller sets the presence floor
         assert_eq!(d.invoke(m.oid, (1, 2), &json!({ "id": { "level": 5, "index": 3 }, "value": -50.0 })).status, 200);
         assert_eq!(m.presence_settings(), (-50.0, 2000));
+    }
+
+    #[test]
+    fn a_monitor_can_point_outside_nmos() {
+        let d = device();
+        let m = d.add_monitor(Kind::Receiver, "sip-call-17", "placeholder", 1);
+        m.set_touchpoints(json!([touchpoint("x-intercom-session", "sip-call", "17")]));
+        let tp = d.invoke(m.oid, (1, 1), &json!({ "id": { "level": 1, "index": 7 } })).value.unwrap();
+        assert_eq!(tp, json!([{ "contextNamespace": "x-intercom-session", "resource": { "resourceType": "sip-call", "id": "17" } }]));
     }
 
     #[test]
