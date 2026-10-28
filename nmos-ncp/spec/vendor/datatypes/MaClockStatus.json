@@ -84,6 +84,38 @@
       "isSequence": false,
       "description": "When the host last wrote the clock status, TAI ns",
       "constraints": null
+    },
+    {
+      "name": "wireTimescale",
+      "typeName": "NcString",
+      "isNullable": true,
+      "isSequence": false,
+      "description": "The measured wire numbering (PTP-HARDENING 6.1): tai, utc or unknown; null from a host without the measurement",
+      "constraints": null
+    },
+    {
+      "name": "taiMinusWireS",
+      "typeName": "NcInt32",
+      "isNullable": false,
+      "isSequence": false,
+      "description": "Wire PTP time = CLOCK_TAI - this, in s (6.3): 37 under UTC numbering, 0 under TAI numbering",
+      "constraints": null
+    },
+    {
+      "name": "wireResidualS",
+      "typeName": "NcFloat64",
+      "isNullable": true,
+      "isSequence": false,
+      "description": "The last measurement minus its class, in s (6.1)",
+      "constraints": null
+    },
+    {
+      "name": "wireReasons",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": true,
+      "description": "wireMismatch, referenceUnreachable, announceDisagrees (6.3)",
+      "constraints": null
     }
   ]
 }
