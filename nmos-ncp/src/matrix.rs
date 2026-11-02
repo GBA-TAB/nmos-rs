@@ -5,6 +5,8 @@
 //! - The application publishes its matrix ([`MatrixObject::publish`]) whenever it changes: the
 //!   properties (rows, columns, points, version, ...) follow, each with its `PropertyChanged`, and a
 //!   `PointsChanged` event carries only the crosspoints that changed.
+//! - `masters` (3p10) is null and `SetMasters` (3m5) not implemented: our matrices have no
+//!   masters yet (the class allows them, Intercom docs/xy-model.md "Masters").
 //! - `SetPoints` goes to the application's own `set` (the one its XY protocol uses), so locks,
 //!   rights, rules and loops decide exactly as they do there. Without a `set` the matrix is
 //!   read-only over IS-12. Who asks is the session's [`Caller`] (the application's authorizer,
@@ -56,6 +58,7 @@ const P_POINTS: (i64, i64) = (3, 6);
 const P_EDGES: (i64, i64) = (3, 7);
 const P_RULES: (i64, i64) = (3, 8);
 const P_ENDPOINT: (i64, i64) = (3, 9);
+const P_MASTERS: (i64, i64) = (3, 10);
 const E_POINTS_CHANGED: (i64, i64) = (3, 1);
 
 /// A matrix in a device; cheap to clone, removed with [`MatrixObject::remove`].
@@ -84,7 +87,7 @@ impl Ncp {
         // NcWorker.enabled
         o.props.insert((2, 1), json!(true));
         o.props.insert(P_ENDPOINT, json!(xy_endpoint));
-        for (p, v) in [(P_ROWS, json!([])), (P_COLUMNS, json!([])), (P_POINTS, json!([])), (P_VERSION, json!(0)), (P_EDGES, Value::Null), (P_RULES, json!("{}"))] {
+        for (p, v) in [(P_ROWS, json!([])), (P_COLUMNS, json!([])), (P_POINTS, json!([])), (P_VERSION, json!(0)), (P_EDGES, Value::Null), (P_RULES, json!("{}")), (P_MASTERS, Value::Null)] {
             o.props.insert(p, v);
         }
         MatrixObject { ncp: self.clone(), oid: self.add_object(o) }
@@ -244,6 +247,8 @@ pub(crate) fn read(o: &Object, method: (i64, i64), args: &Value) -> MethodResult
         (3, 2) => MethodResult::err(status::READONLY, "this matrix is read only over IS-12"),
         (3, 3) => MethodResult::ok(prop(P_ROWS)),
         (3, 4) => MethodResult::ok(prop(P_COLUMNS)),
+        // masters (3p10) are null here: a device with masters (a KR260) serves its own MaMatrix
+        (3, 5) => MethodResult::err(status::METHOD_NOT_IMPLEMENTED, "this matrix has no masters"),
         _ => MethodResult::err(status::METHOD_NOT_IMPLEMENTED, format!("method {}m{} is not implemented", method.0, method.1)),
     }
 }
@@ -338,6 +343,10 @@ mod tests {
         let c = ncp.invoke(crate::device::CLASS_MANAGER_OID, (3, 1), &json!({ "classId": [1, 2, 0, 1], "includeInherited": true }));
         assert_eq!(c.value.as_ref().unwrap()["name"], "MaMatrix");
         assert!(ncp.invoke(crate::device::CLASS_MANAGER_OID, (3, 2), &json!({ "name": "MaMatrixPoint" })).status == 200);
+        // masters: in the class, null here, SetMasters not implemented
+        assert!(ncp.invoke(crate::device::CLASS_MANAGER_OID, (3, 2), &json!({ "name": "MaMatrixSetMaster" })).status == 200);
+        assert_eq!(ncp.invoke(mx.oid, (1, 1), &json!({ "id": { "level": 3, "index": 10 } })).value, Some(Value::Null));
+        assert_eq!(ncp.invoke(mx.oid, (3, 5), &json!({ "masters": [] })).status, status::METHOD_NOT_IMPLEMENTED);
         assert_eq!(ncp.invoke(mx.oid, (3, 3), &json!({})).value.unwrap().as_array().unwrap().len(), 2);
         assert_eq!(ncp.invoke(mx.oid, (1, 1), &json!({ "id": { "level": 2, "index": 1 } })).value, Some(json!(true)));
 

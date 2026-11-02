@@ -1,5 +1,5 @@
 {
- "description": "A device's health in one object (mxl-orchestrator PROPOSAL-2026-10-23-GLOBAL-CATEGORIES-CONTROLLERS, C-CAT-7): the worst overallStatus of its receiver and sender monitors (Inactive ones left out; Inactive when all are), with counts per state and the worst monitor. A controller subscribes to this one object instead of every monitor, whose presence and peaks change every second. In the root block, role 'health'; it changes only when a monitor's overallStatus does",
+ "description": "A device's health in one object (mxl-orchestrator PROPOSAL-2026-10-23-GLOBAL-CATEGORIES-CONTROLLERS, C-CAT-7): the worst overallStatus of its receiver and sender monitors (Inactive ones left out; Inactive when all are), or worse with a device-level reason in overallStatusMessage (a stalled audio service, a dead host process) - never better than its monitors, never worse without a reason - with counts per state (always the plain recount) and the worst monitor. A controller subscribes to this one object instead of every monitor, whose presence and peaks change every second. In the root block, role 'health'; it changes only when a monitor's overallStatus does",
  "classId": [
   1,
   2,

@@ -134,6 +134,20 @@
       "isSequence": false,
       "isDeprecated": false,
       "constraints": null
+    },
+    {
+      "description": "The sum columns' masters (gain and mute on top of their crosspoints); changed with SetMasters; null: the matrix has none",
+      "id": {
+        "level": 3,
+        "index": 10
+      },
+      "name": "masters",
+      "typeName": "MaMatrixMaster",
+      "isReadOnly": true,
+      "isNullable": true,
+      "isSequence": true,
+      "isDeprecated": false,
+      "constraints": null
     }
   ],
   "methods": [
@@ -222,6 +236,34 @@
       "resultDatatype": "MaMethodResultMatrixColumns",
       "parameters": [],
       "isDeprecated": false
+    },
+    {
+      "description": "Changes masters as one change, checked whole and refused as SetPoints is (Locked, Conflict, ParameterError for an unknown column or a rule such as gain_range, the rule in errorMessage); it increments the same version as SetPoints. Refused (MethodNotImplemented) when masters is null",
+      "id": {
+        "level": 3,
+        "index": 5
+      },
+      "name": "SetMasters",
+      "resultDatatype": "MaMethodResultMatrixSetMasters",
+      "parameters": [
+        {
+          "description": "The masters to change; the others stay as they are",
+          "name": "masters",
+          "typeName": "MaMatrixSetMaster",
+          "isNullable": false,
+          "isSequence": true,
+          "constraints": null
+        },
+        {
+          "description": "Refused when the matrix is no longer at this version",
+          "name": "ifVersion",
+          "typeName": "NcUint64",
+          "isNullable": true,
+          "isSequence": false,
+          "constraints": null
+        }
+      ],
+      "isDeprecated": false
     }
   ],
   "events": [
@@ -233,6 +275,16 @@
       },
       "name": "PointsChanged",
       "eventDatatype": "MaMatrixPointsChangedEventData",
+      "isDeprecated": false
+    },
+    {
+      "description": "Masters were changed",
+      "id": {
+        "level": 3,
+        "index": 2
+      },
+      "name": "MastersChanged",
+      "eventDatatype": "MaMatrixMastersChangedEventData",
       "isDeprecated": false
     }
   ]

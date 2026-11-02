@@ -1,0 +1,17 @@
+{
+  "description": "What SetMasters did",
+  "name": "MaMethodResultMatrixSetMasters",
+  "type": 2,
+  "fields": [
+    {
+      "description": "What SetMasters did",
+      "name": "value",
+      "typeName": "MaMatrixSetMastersResult",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": "NcMethodResult",
+  "constraints": null
+}

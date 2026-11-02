@@ -96,10 +96,25 @@ datatypes = [
         field("version", "NcUint64", "The matrix's version"),
         field("points", "MaMatrixPoint", "Made or changed", seq=True),
         field("removed", "MaMatrixPointRef", "Removed", seq=True)]),
+    struct("MaMatrixMaster", "A sum column's master: its output is the sum of its crosspoints times the master gain, silent while muted", [
+        field("column", "NcString", "The column's id"),
+        field("gainDb", "NcFloat64", "The master gain, within rules.gain_range; at or below the range's floor the column is silent, as when muted"),
+        field("mute", "NcBoolean", "Silences the column; its crosspoints and gainDb are kept")]),
+    struct("MaMatrixSetMaster", "A master to change", [
+        field("column", "NcString", "The column's id"),
+        field("gainDb", "NcFloat64", "The gain to set; null: as it is", nullable=True),
+        field("mute", "NcBoolean", "null: as it is", nullable=True)]),
+    struct("MaMatrixSetMastersResult", "What SetMasters did", [
+        field("version", "NcUint64", "The matrix's version after it"),
+        field("masters", "MaMatrixMaster", "The masters changed, as the device now holds them", seq=True)]),
+    struct("MaMatrixMastersChangedEventData", "The masters that changed, with the new version", [
+        field("version", "NcUint64", "The matrix's version"),
+        field("masters", "MaMatrixMaster", "Changed", seq=True)]),
     result("MaMethodResultMatrixPoints", "MaMatrixPoint", "Crosspoints", seq=True),
     result("MaMethodResultMatrixRows", "MaMatrixRow", "Rows", seq=True),
     result("MaMethodResultMatrixColumns", "MaMatrixColumn", "Columns", seq=True),
     result("MaMethodResultMatrixSet", "MaMatrixSetResult", "What SetPoints did"),
+    result("MaMethodResultMatrixSetMasters", "MaMatrixSetMastersResult", "What SetMasters did"),
 ]
 
 cls = {
@@ -117,6 +132,7 @@ cls = {
         prop(3, 7, "edges", "MaMatrixEdge", "The device's internal paths; null: not declared", nullable=True, seq=True),
         prop(3, 8, "rules", "NcString", "The matrix's rules (exclude_self, exclusive_rows, gain_range, ...) as JSON, as the XY protocol carries them"),
         prop(3, 9, "xyEndpoint", "NcUri", "The device's XY protocol endpoint (windows over large matrices, meters, salvos)", nullable=True),
+        prop(3, 10, "masters", "MaMatrixMaster", "The sum columns' masters (gain and mute on top of their crosspoints); changed with SetMasters; null: the matrix has none", nullable=True, seq=True),
     ],
     "methods": [
         {"description": "The crosspoints, optionally only those of some rows or columns", "id": {"level": 3, "index": 1}, "name": "GetPoints",
@@ -130,10 +146,16 @@ cls = {
              param("confirmToken", "NcString", "A loop warning's token: the same change, confirmed", nullable=True)], "isDeprecated": False},
         {"description": "The rows", "id": {"level": 3, "index": 3}, "name": "GetRows", "resultDatatype": "MaMethodResultMatrixRows", "parameters": [], "isDeprecated": False},
         {"description": "The columns", "id": {"level": 3, "index": 4}, "name": "GetColumns", "resultDatatype": "MaMethodResultMatrixColumns", "parameters": [], "isDeprecated": False},
+        {"description": "Changes masters as one change, checked whole and refused as SetPoints is (Locked, Conflict, ParameterError for an unknown column or a rule such as gain_range, the rule in errorMessage); it increments the same version as SetPoints. Refused (MethodNotImplemented) when masters is null", "id": {"level": 3, "index": 5}, "name": "SetMasters",
+         "resultDatatype": "MaMethodResultMatrixSetMasters", "parameters": [
+             param("masters", "MaMatrixSetMaster", "The masters to change; the others stay as they are", seq=True),
+             param("ifVersion", "NcUint64", "Refused when the matrix is no longer at this version", nullable=True)], "isDeprecated": False},
     ],
     "events": [
         {"description": "Crosspoints were made, changed or removed", "id": {"level": 3, "index": 1}, "name": "PointsChanged",
          "eventDatatype": "MaMatrixPointsChangedEventData", "isDeprecated": False},
+        {"description": "Masters were changed", "id": {"level": 3, "index": 2}, "name": "MastersChanged",
+         "eventDatatype": "MaMatrixMastersChangedEventData", "isDeprecated": False},
     ],
 }
 

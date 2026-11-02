@@ -1,0 +1,25 @@
+{
+  "description": "What SetMasters did",
+  "name": "MaMatrixSetMastersResult",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The matrix's version after it",
+      "name": "version",
+      "typeName": "NcUint64",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The masters changed, as the device now holds them",
+      "name": "masters",
+      "typeName": "MaMatrixMaster",
+      "isNullable": false,
+      "isSequence": true,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

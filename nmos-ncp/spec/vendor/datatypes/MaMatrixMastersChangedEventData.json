@@ -1,0 +1,25 @@
+{
+  "description": "The masters that changed, with the new version",
+  "name": "MaMatrixMastersChangedEventData",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The matrix's version",
+      "name": "version",
+      "typeName": "NcUint64",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Changed",
+      "name": "masters",
+      "typeName": "MaMatrixMaster",
+      "isNullable": false,
+      "isSequence": true,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

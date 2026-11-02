@@ -1,0 +1,33 @@
+{
+  "description": "A sum column's master: its output is the sum of its crosspoints times the master gain, silent while muted",
+  "name": "MaMatrixMaster",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The column's id",
+      "name": "column",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The master gain, within rules.gain_range; at or below the range's floor the column is silent, as when muted",
+      "name": "gainDb",
+      "typeName": "NcFloat64",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Silences the column; its crosspoints and gainDb are kept",
+      "name": "mute",
+      "typeName": "NcBoolean",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}
