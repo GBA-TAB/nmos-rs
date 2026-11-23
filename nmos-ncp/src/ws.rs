@@ -63,6 +63,13 @@ pub async fn handle(ncp: &Ncp, caller: &Caller, text: &str, subscriptions: &mut 
     };
     match msg["messageType"].as_u64() {
         Some(0) => {
+            // IS-12 Protocol messaging: a command's handle is an integer 1..65535. A response can't carry
+            // another handle, so a message with one gets an error message (AMWA IS-12-01 test_04/05).
+            let commands = msg["commands"].as_array().map(Vec::as_slice).unwrap_or_default();
+            if commands.iter().any(|c| !c["handle"].as_u64().is_some_and(|h| (1..=65535).contains(&h))) {
+                return Some(json!({ "messageType": 5, "status": status::BAD_COMMAND_FORMAT,
+                    "errorMessage": "command handle must be an integer 1..65535" }));
+            }
             let mut responses: Vec<Value> = Vec::new();
             for c in msg["commands"].as_array().into_iter().flatten() {
                 let method = (c["methodId"]["level"].as_i64().unwrap_or(0), c["methodId"]["index"].as_i64().unwrap_or(0));
@@ -165,6 +172,20 @@ mod tests {
         let s = handle(&ncp, &Caller::default(), r#"{"messageType":3,"subscriptions":[1,4]}"#, &mut subs).await.unwrap();
         assert_eq!(s, json!({ "messageType": 4, "subscriptions": [1, 4] }));
         assert_eq!(handle(&ncp, &Caller::default(), "nope", &mut subs).await.unwrap()["messageType"], 5);
+    }
+
+    #[tokio::test]
+    async fn a_bad_command_handle_is_an_error_message() {
+        let ncp = device();
+        let mut subs = BTreeSet::new();
+        for h in ["0", "65536", "999999999", "\"NOT A HANDLE\"", "null", "-1", "1.5"] {
+            let text = format!(r#"{{"messageType":0,"commands":[{{"handle":{h},"oid":1,"methodId":{{"level":1,"index":1}},"arguments":{{"id":{{"level":1,"index":5}}}}}}]}}"#);
+            let r = handle(&ncp, &Caller::default(), &text, &mut subs).await.unwrap();
+            assert_eq!(r["messageType"], 5, "handle {h}");
+            assert_eq!(r["status"], status::BAD_COMMAND_FORMAT, "handle {h}");
+        }
+        let ok = r#"{"messageType":0,"commands":[{"handle":65535,"oid":1,"methodId":{"level":1,"index":1},"arguments":{"id":{"level":1,"index":5}}}]}"#;
+        assert_eq!(handle(&ncp, &Caller::default(), ok, &mut subs).await.unwrap()["responses"][0]["handle"], 65535);
     }
 
     #[tokio::test]
