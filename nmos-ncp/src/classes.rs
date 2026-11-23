@@ -122,7 +122,9 @@ impl Registry {
             let mut parent = d["parentType"].as_str().map(str::to_string);
             while let Some(pn) = parent {
                 let Some(p) = self.datatypes.get(&pn) else { break };
-                if let (Some(fields), Some(extra)) = (d["fields"].as_array_mut(), p["fields"].as_array()) {
+                // get_mut, not d["fields"]: serde_json's IndexMut inserts a null "fields" into a typedef, and
+                // MS-05-02 tools then read the typedef as a struct (AMWA IS-12-01 test_ms05_14)
+                if let (Some(fields), Some(extra)) = (d.get_mut("fields").and_then(Value::as_array_mut), p["fields"].as_array()) {
                     fields.extend(extra.iter().cloned());
                 }
                 parent = p["parentType"].as_str().map(str::to_string);
@@ -162,6 +164,7 @@ impl Registry {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
 
     #[test]
@@ -200,5 +203,19 @@ mod tests {
             }
         }
         assert_eq!(r.property(&[1, 2, 2, 2, 0, 1], 5, 6).unwrap()["typeName"], "MaClockStatus");
+    }
+
+    #[test]
+    fn an_inherited_typedef_gets_no_fields() {
+        let r = registry();
+        for (name, struct_) in [("NcUuid", false), ("NcClassId", false), ("NcDatatypeDescriptorStruct", true)] {
+            let d = r.datatype_descriptor(name, true).unwrap();
+            assert_eq!(d.get("fields").is_some(), struct_, "{name}: {d}");
+            assert_eq!(r.datatype_descriptor(name, false).unwrap().get("fields").is_some(), struct_, "{name}");
+        }
+        // a struct still gets its parents' fields
+        let s = r.datatype_descriptor("NcDatatypeDescriptorStruct", true).unwrap();
+        let names: Vec<_> = s["fields"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect();
+        assert!(names.contains(&"fields") && names.contains(&"name"), "{names:?}");
     }
 }
