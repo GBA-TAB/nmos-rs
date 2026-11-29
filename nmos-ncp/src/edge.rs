@@ -5,14 +5,140 @@
 //! proposal-models, Intercom EDGE-RESOURCES §3): one object per connector in an `NcBlock` with role `ports`, the
 //! member's role a stable slug of the connector (`aes-3-4`). What the port is comes from the application
 //! ([`EdgePort::set_info`]); its status is the object's own `overallStatus`. `state`, `owner` and `lockedPath` are
-//! read-only and change only through the lease methods (Lease / Release / SetPathLock / ReportPeer), which this
-//! version doesn't implement yet: they answer `MethodNotImplemented`, every port stays `Unknown` until the router
-//! re-asserts its lease (the lease step).
+//! read-only and change only through the lease methods ([`invoke`]), with a token (the caller's proof; IS-12 has no
+//! caller identity, so this makes accidents fail loudly, it isn't security):
+//!
+//! - `Lease(owner, token|null)` -> the token. No lease yet: a new token (`token` null), or the given one (the router
+//!   re-asserting its lease after the bridge restarted; ports start `Unknown` and never take a lease from disk). Leased
+//!   with the same token: ok, `owner` updated. Leased with another token (or null): `Conflict` (409) naming the owner.
+//! - `Release(token)`: the matching token frees the port (`Free`, no owner, lock off). Another token: 409. `null` on
+//!   a port nobody leases: `Free` (the router saying "no lease here", which ends `Unknown`).
+//! - `SetPathLock(token, locked)`: the matching token sets `lockedPath`. Unlocked, it locks again by itself after
+//!   [`RELOCK_AFTER`] unless the lease is released first (a router dying between "clear" and "set" leaves no panel
+//!   open); the application calls [`Ncp::edge_tick`] to run that.
+//! - `ReportPeer(source, model|null)`: `peer` = model, `peerReportedBy` = source (no token: several reporters).
+
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::device::{CLASS_BLOCK, Ncp, Object, ROOT_OID};
+use crate::device::{CLASS_BLOCK, MethodResult, Ncp, Object, ROOT_OID, status};
 use crate::monitor::Status;
+
+/// An unlocked path locks again after this, unless its lease is released (EDGE-RESOURCES §5, PRODIGY-EDGE-BRIDGE §5).
+pub const RELOCK_AFTER: Duration = Duration::from_secs(10);
+
+/// `MaEdgePortState`.
+pub const STATE_UNKNOWN: u8 = 0;
+pub const STATE_FREE: u8 = 1;
+pub const STATE_LEASED: u8 = 2;
+
+/// A port's lease, kept beside the object (never in a property).
+#[derive(Debug, Clone)]
+pub(crate) struct Lease {
+    pub token: String,
+    /// When the path was unlocked, for the re-lock.
+    pub unlocked_at: Option<Instant>,
+}
+
+/// A new token: 128 random bits as hex (std's per-process random keys and the time).
+fn new_token() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut out = String::new();
+    for salt in 0..2u64 {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u64(salt);
+        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
+        out += &format!("{:016x}", h.finish());
+    }
+    out
+}
+
+/// A port's lease methods (level 4: 1 Lease, 2 Release, 3 SetPathLock, 4 ReportPeer). See the module.
+pub(crate) fn invoke(ncp: &Ncp, oid: u64, index: i64, args: &Value) -> MethodResult {
+    let mut changed: Vec<(i64, i64)> = Vec::new();
+    let r = {
+        let mut g = ncp.inner.lock().unwrap();
+        let owner_of = |g: &crate::device::Inner| -> String {
+            g.objects[&oid].props.get(&(4, 8)).and_then(Value::as_str).unwrap_or("?").to_string()
+        };
+        let set = |g: &mut crate::device::Inner, idx: i64, v: Value, changed: &mut Vec<(i64, i64)>| {
+            let o = g.objects.get_mut(&oid).unwrap();
+            if o.props.get(&(4, idx)) != Some(&v) {
+                o.props.insert((4, idx), v);
+                changed.push((4, idx));
+            }
+        };
+        let token = args.get("token").and_then(Value::as_str).map(str::to_string);
+        let held = g.edge.get(&oid).map(|l| l.token.clone());
+        match index {
+            1 => {
+                let Some(owner) = args.get("owner").and_then(Value::as_str).filter(|o| !o.is_empty()) else {
+                    return MethodResult::err(status::PARAMETER_ERROR, "Lease: owner (a non-empty string) is required");
+                };
+                let token = match (held, token) {
+                    (None, t) => {
+                        let t = t.unwrap_or_else(new_token);
+                        g.edge.insert(oid, Lease { token: t.clone(), unlocked_at: None });
+                        t
+                    }
+                    (Some(h), Some(t)) if h == t => t,
+                    (Some(_), _) => {
+                        return MethodResult::err(status::CONFLICT, format!("leased by '{}'", owner_of(&g)));
+                    }
+                };
+                set(&mut g, 7, json!(STATE_LEASED), &mut changed);
+                set(&mut g, 8, json!(owner), &mut changed);
+                MethodResult::ok(json!(token))
+            }
+            2 => match (held, token) {
+                (None, None) => {
+                    set(&mut g, 7, json!(STATE_FREE), &mut changed);
+                    MethodResult::ok_empty()
+                }
+                (None, Some(_)) => MethodResult::err(status::PARAMETER_ERROR, "Release: the port isn't leased"),
+                (Some(h), Some(t)) if h == t => {
+                    g.edge.remove(&oid);
+                    set(&mut g, 7, json!(STATE_FREE), &mut changed);
+                    set(&mut g, 8, Value::Null, &mut changed);
+                    set(&mut g, 9, json!(false), &mut changed);
+                    MethodResult::ok_empty()
+                }
+                (Some(_), _) => MethodResult::err(status::CONFLICT, format!("leased by '{}'", owner_of(&g))),
+            },
+            3 => {
+                let Some(locked) = args.get("locked").and_then(Value::as_bool) else {
+                    return MethodResult::err(status::PARAMETER_ERROR, "SetPathLock: locked (a boolean) is required");
+                };
+                match (held, token) {
+                    (Some(h), Some(t)) if h == t => {
+                        if let Some(l) = g.edge.get_mut(&oid) {
+                            l.unlocked_at = (!locked).then(Instant::now);
+                        }
+                        set(&mut g, 9, json!(locked), &mut changed);
+                        MethodResult::ok_empty()
+                    }
+                    (None, _) => MethodResult::err(status::PARAMETER_ERROR, "SetPathLock: the port isn't leased"),
+                    (Some(_), _) => MethodResult::err(status::CONFLICT, format!("leased by '{}'", owner_of(&g))),
+                }
+            }
+            4 => {
+                let Some(source) = args.get("source").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+                    return MethodResult::err(status::PARAMETER_ERROR, "ReportPeer: source (a non-empty string) is required");
+                };
+                let model = args.get("model").cloned().filter(|m| m.is_string()).unwrap_or(Value::Null);
+                set(&mut g, 10, model, &mut changed);
+                set(&mut g, 11, json!(source), &mut changed);
+                MethodResult::ok_empty()
+            }
+            _ => MethodResult::err(status::METHOD_NOT_IMPLEMENTED, format!("no method 4m{index}")),
+        }
+    };
+    for p in changed {
+        ncp.changed(oid, p);
+    }
+    r
+}
 
 pub const CLASS_EDGE_PORT: &[i64] = &[1, 2, 2, 0, 5];
 pub const PORTS_ROLE: &str = "ports";
@@ -63,6 +189,30 @@ pub struct EdgePort {
 }
 
 impl Ncp {
+    /// Locks again every leased path unlocked for [`RELOCK_AFTER`] (call it every second or so).
+    pub fn edge_tick(&self) {
+        let due: Vec<u64> = {
+            let mut g = self.inner.lock().unwrap();
+            let due: Vec<u64> = g
+                .edge
+                .iter()
+                .filter(|(_, l)| l.unlocked_at.is_some_and(|t| t.elapsed() >= RELOCK_AFTER))
+                .map(|(o, _)| *o)
+                .collect();
+            for oid in &due {
+                g.edge.get_mut(oid).unwrap().unlocked_at = None;
+                if let Some(o) = g.objects.get_mut(oid) {
+                    o.props.insert((4, 9), json!(true));
+                }
+            }
+            due
+        };
+        for oid in due {
+            tracing::info!(oid, "edge port: path locked again (no new lock within the re-lock time)");
+            self.changed(oid, (4, 9));
+        }
+    }
+
     /// The `ports` block under the root, added on first use.
     fn ports_block(&self) -> u64 {
         let mut g = self.inner.lock().unwrap();
@@ -179,8 +329,16 @@ impl EdgePort {
         self.ncp.set_internal(self.oid, (3, 2), json!(message));
     }
 
+    /// (state, owner, lockedPath) as the lease methods left them.
+    pub fn lease(&self) -> (u8, Option<String>, bool) {
+        let g = self.ncp.inner.lock().unwrap();
+        let p = |i| g.objects.get(&self.oid).and_then(|o| o.props.get(&(4, i)).cloned()).unwrap_or(Value::Null);
+        (p(7).as_u64().unwrap_or(0) as u8, p(8).as_str().map(str::to_string), p(9).as_bool().unwrap_or(false))
+    }
+
     pub fn remove(&self) {
         let mut g = self.ncp.inner.lock().unwrap();
+        g.edge.remove(&self.oid);
         let Some(o) = g.objects.remove(&self.oid) else { return };
         let block = o.owner;
         if let Some(b) = block.and_then(|b| g.objects.get_mut(&b)) {
@@ -243,14 +401,65 @@ mod tests {
         // read-only: a Set is refused
         let r = n.invoke(p.oid, (1, 2), &json!({ "id": { "level": 4, "index": 7 }, "value": 2 }));
         assert!(r.to_json()["status"].as_u64().unwrap() >= 400, "{:?}", r.to_json());
-        // the lease methods come with the lease step: not implemented yet, nothing changes
-        let r = n.invoke(p.oid, (4, 1), &json!({ "owner": "intercom/x", "token": null })).to_json();
-        assert_eq!(r["status"], json!(crate::device::status::METHOD_NOT_IMPLEMENTED), "{r:?}");
-        assert_eq!(get(p.oid, 7), json!(0));
+        assert_eq!(get(p.oid, 7), json!(STATE_UNKNOWN));
         p.set_status(Status::Healthy, None);
         assert_eq!(n.invoke(p.oid, (1, 1), &json!({ "id": { "level": 3, "index": 1 } })).value.unwrap(), json!(1));
         q.remove();
         let members = n.invoke(block, (1, 1), &json!({ "id": { "level": 2, "index": 2 } })).value.unwrap();
         assert_eq!(members.as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn leases_go_by_token() {
+        let n = ncp();
+        let p = n.add_edge_port("aes-3-4", &aes("AES 3/4", vec![394, 395])).unwrap();
+        let call = |i: i64, a: Value| n.invoke(p.oid, (4, i), &a).to_json();
+        // "no lease here" ends Unknown
+        assert_eq!(call(2, json!({ "token": null }))["status"], 200);
+        assert_eq!(p.lease(), (STATE_FREE, None, false));
+        let t = call(1, json!({ "owner": "intercom/prodigy-1-p2", "token": null }))["value"].as_str().unwrap().to_string();
+        assert_eq!(t.len(), 32);
+        assert_eq!(p.lease(), (STATE_LEASED, Some("intercom/prodigy-1-p2".into()), false));
+        // another caller: refused, naming the owner; nothing changes
+        let r = call(1, json!({ "owner": "mixer/x", "token": null }));
+        assert_eq!(r["status"], 409);
+        assert!(r["errorMessage"].as_str().unwrap().contains("intercom/prodigy-1-p2"));
+        assert_eq!(call(3, json!({ "token": "nope", "locked": true }))["status"], 409);
+        assert_eq!(call(2, json!({ "token": "nope" }))["status"], 409);
+        // the owner re-asserts with its token, and locks the path
+        assert_eq!(call(1, json!({ "owner": "intercom/prodigy-1-p2", "token": t }))["value"], json!(t));
+        assert_eq!(call(3, json!({ "token": t, "locked": true }))["status"], 200);
+        assert_eq!(p.lease().2, true);
+        // ReportPeer needs no token
+        assert_eq!(call(4, json!({ "source": "panel-gw:prodigy-1-p2", "model": "rcp-1012" }))["status"], 200);
+        let get = |i| n.invoke(p.oid, (1, 1), &json!({ "id": { "level": 4, "index": i } })).value.unwrap();
+        assert_eq!((get(10), get(11)), (json!("rcp-1012"), json!("panel-gw:prodigy-1-p2")));
+        // released: free, no owner, unlocked
+        assert_eq!(call(2, json!({ "token": t }))["status"], 200);
+        assert_eq!(p.lease(), (STATE_FREE, None, false));
+        // after a bridge restart the router re-asserts the token it holds
+        let q = n.add_edge_port("aes-5-6", &aes("AES 5/6", vec![396, 397])).unwrap();
+        let r = n.invoke(q.oid, (4, 1), &json!({ "owner": "intercom/prodigy-1-p3", "token": "kept-by-the-router" })).to_json();
+        assert_eq!(r["value"], "kept-by-the-router");
+        assert_eq!(q.lease().0, STATE_LEASED);
+    }
+
+    #[test]
+    fn an_unlocked_path_locks_again_unless_released() {
+        let n = ncp();
+        let p = n.add_edge_port("aes-1-2", &aes("AES 1/2", vec![392, 393])).unwrap();
+        let t = n.invoke(p.oid, (4, 1), &json!({ "owner": "o", "token": null })).value.unwrap();
+        n.invoke(p.oid, (4, 3), &json!({ "token": t, "locked": false }));
+        n.edge_tick();
+        assert!(!p.lease().2, "not yet");
+        // the unlock time pushed back past the re-lock time
+        n.inner.lock().unwrap().edge.get_mut(&p.oid).unwrap().unlocked_at = Some(Instant::now() - RELOCK_AFTER);
+        n.edge_tick();
+        assert!(p.lease().2, "locked again");
+        // a released lease isn't locked again
+        n.invoke(p.oid, (4, 3), &json!({ "token": t, "locked": false }));
+        n.invoke(p.oid, (4, 2), &json!({ "token": t }));
+        n.edge_tick();
+        assert_eq!(p.lease(), (STATE_FREE, None, false));
     }
 }

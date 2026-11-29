@@ -118,6 +118,8 @@ pub(crate) struct Inner {
     pub(crate) next_oid: u64,
     /// The device's health object (health.rs), once there is a monitor.
     pub health: Option<u64>,
+    /// Edge ports' leases (edge.rs), by port oid: never in a property (the token is the caller's proof).
+    pub(crate) edge: BTreeMap<u64, crate::edge::Lease>,
 }
 
 /// The device's model, shared by the application (which feeds its monitors) and the control
@@ -171,7 +173,7 @@ impl Ncp {
         objects.insert(DEVICE_MANAGER_OID, dm);
         objects.insert(CLASS_MANAGER_OID, obj(CLASS_CLASS_MANAGER, "ClassManager", Some(ROOT_OID)));
         let (changes, _) = broadcast::channel(1024);
-        Ncp { inner: Arc::new(Mutex::new(Inner { objects, next_oid: 4, health: None })), changes }
+        Ncp { inner: Arc::new(Mutex::new(Inner { objects, next_oid: 4, health: None, edge: BTreeMap::new() })), changes }
     }
 
     pub fn subscribe_changes(&self) -> broadcast::Receiver<Change> {
@@ -352,10 +354,10 @@ impl Ncp {
             }
             // an edge port's lease methods (edge.rs, MaEdgePort derives from NcStatusMonitor, so ahead of the monitors'
             // counters): not in this version, nothing changes
-            (4, _) if derives_from(&class_id, crate::edge::CLASS_EDGE_PORT) => MethodResult::err(
-                status::METHOD_NOT_IMPLEMENTED,
-                format!("MaEdgePort method 4m{} (the lease methods) isn't implemented yet: the port stays Unknown", method.1),
-            ),
+            (4, _) if derives_from(&class_id, crate::edge::CLASS_EDGE_PORT) => {
+                drop(g);
+                crate::edge::invoke(self, oid, method.1, args)
+            }
             // the monitors' counters and reset (methods at level 4)
             (4, _) if derives_from(&class_id, CLASS_STATUS_MONITOR) => {
                 let name = r.method(&class_id, 4, method.1).and_then(|m| m["name"].as_str()).unwrap_or("").to_string();
