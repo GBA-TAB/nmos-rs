@@ -124,7 +124,13 @@ pub(crate) fn invoke(ncp: &Ncp, oid: u64, index: i64, args: &Value) -> MethodRes
                         // the re-lock window opens only when a locked path is unlocked
                         let was_locked = g.objects[&oid].props.get(&(4, 9)).and_then(Value::as_bool) == Some(true);
                         if let Some(l) = g.edge.get_mut(&oid) {
-                            l.unlocked_at = (!locked && was_locked).then(Instant::now);
+                            // locked: no window; a locked path unlocked: the window opens; already unlocked (a retried
+                            // "clear", or a never-locked control lease): whatever window runs keeps running (33)
+                            match (locked, was_locked) {
+                                (true, _) => l.unlocked_at = None,
+                                (false, true) => l.unlocked_at = Some(Instant::now()),
+                                (false, false) => {}
+                            }
                         }
                         set(&mut g, 9, json!(locked), &mut changed);
                         MethodResult::ok_empty()
@@ -491,5 +497,22 @@ mod tests {
         let n = ncp();
         let p = n.add_edge_port("aes-7-8", &aes("AES 7/8", vec![398, 399]), true).unwrap();
         assert_eq!(p.lease(), (STATE_UNKNOWN, None, true));
+    }
+
+    #[test]
+    fn a_retried_unlock_keeps_the_relock_window() {
+        let n = ncp();
+        let p = n.add_edge_port("aes-3-4", &aes("AES 3/4", vec![394, 395]), false).unwrap();
+        n.invoke(p.oid, (4, 2), &json!({ "token": null }));
+        let t = n.invoke(p.oid, (4, 1), &json!({ "owner": "o", "token": null })).value.unwrap();
+        n.invoke(p.oid, (4, 3), &json!({ "token": t, "locked": true }));
+        n.invoke(p.oid, (4, 3), &json!({ "token": t, "locked": false }));
+        let opened = n.inner.lock().unwrap().edge[&p.oid].unlocked_at;
+        // the router retries its "clear"
+        n.invoke(p.oid, (4, 3), &json!({ "token": t, "locked": false }));
+        assert_eq!(n.inner.lock().unwrap().edge[&p.oid].unlocked_at, opened, "the window keeps running");
+        n.inner.lock().unwrap().edge.get_mut(&p.oid).unwrap().unlocked_at = Some(Instant::now() - RELOCK_AFTER);
+        n.edge_tick();
+        assert!(p.lease().2, "locked again");
     }
 }
