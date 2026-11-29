@@ -93,9 +93,19 @@ impl Ncp {
         oid
     }
 
-    /// A port in the `ports` block, `role` its connector slug (unique in the block), state `Unknown`, no owner.
-    pub fn add_edge_port(&self, role: &str, info: &EdgePortInfo) -> EdgePort {
+    /// A port in the `ports` block, `role` its connector slug, state `Unknown`, no owner. Refused (C-EDGE-1) when the
+    /// role isn't a slug (`[a-z0-9]+(-[a-z0-9]+)*`) or is already in the block.
+    pub fn add_edge_port(&self, role: &str, info: &EdgePortInfo) -> Result<EdgePort, String> {
+        if !is_slug(role) {
+            return Err(format!("edge port role '{role}' isn't a slug ([a-z0-9]+(-[a-z0-9]+)*)"));
+        }
         let block = self.ports_block();
+        {
+            let g = self.inner.lock().unwrap();
+            if g.objects[&block].members.iter().any(|m| g.objects.get(m).is_some_and(|o| o.role == role)) {
+                return Err(format!("edge port role '{role}' is already in the ports block"));
+            }
+        }
         let mut props = std::collections::BTreeMap::new();
         props.insert((2, 1), json!(true)); // NcWorker.enabled
         props.insert((3, 1), json!(Status::Inactive as u8)); // overallStatus
@@ -128,8 +138,13 @@ impl Ncp {
         g.objects.get_mut(&block).unwrap().members.push(oid);
         drop(g);
         self.changed(block, (2, 2));
-        EdgePort { ncp: self.clone(), oid }
+        Ok(EdgePort { ncp: self.clone(), oid })
     }
+}
+
+/// `[a-z0-9]+(-[a-z0-9]+)*`
+pub fn is_slug(s: &str) -> bool {
+    !s.is_empty() && s.split('-').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
 }
 
 fn info_props(info: &EdgePortInfo) -> [(i64, Value); 7] {
@@ -142,6 +157,12 @@ fn info_props(info: &EdgePortInfo) -> [(i64, Value); 7] {
         (6, json!(info.device_ids)),
         (12, json!(info.profile)),
     ]
+}
+
+impl std::fmt::Debug for EdgePort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EdgePort").field("oid", &self.oid).finish()
+    }
 }
 
 impl EdgePort {
@@ -203,8 +224,13 @@ mod tests {
     #[test]
     fn ports_live_in_their_block_and_start_unknown() {
         let n = ncp();
-        let p = n.add_edge_port("aes-3-4", &aes("AES 3/4", vec![394, 395]));
-        let q = n.add_edge_port("aes-5-6", &aes("AES 5/6", vec![396, 397]));
+        let p = n.add_edge_port("aes-3-4", &aes("AES 3/4", vec![394, 395])).unwrap();
+        let q = n.add_edge_port("aes-5-6", &aes("AES 5/6", vec![396, 397])).unwrap();
+        // C-EDGE-1: slug roles, unique in the block
+        assert!(n.add_edge_port("aes-3-4", &aes("again", vec![])).unwrap_err().contains("already"));
+        for bad in ["AES-3-4", "aes--3", "-aes", "aes 3", ""] {
+            assert!(n.add_edge_port(bad, &aes("x", vec![])).is_err(), "{bad}");
+        }
         // the block is a root member; the ports are the block's
         let root = n.invoke(ROOT_OID, (1, 1), &json!({ "id": { "level": 2, "index": 2 } })).value.unwrap();
         let block = root.as_array().unwrap().iter().find(|m| m["role"] == "ports").unwrap()["oid"].as_u64().unwrap();
