@@ -4,7 +4,7 @@
 //! counters and `overallStatus` (the worst domain status) as BCP-008 asks.
 use serde_json::{Value, json};
 
-use crate::device::{CLASS_AUDIO_RECEIVER_MONITOR, CLASS_AUDIO_SENDER_MONITOR, Ncp, Object};
+use crate::device::{CLASS_AUDIO_RECEIVER_MONITOR, CLASS_AUDIO_SENDER_MONITOR, CLASS_RECEIVER_MONITOR, CLASS_SENDER_MONITOR, Ncp, Object};
 
 /// `NcOverallStatus` / `NcStreamStatus` / `NcEssenceStatus` / `NcConnectionStatus` /
 /// `NcTransmissionStatus` / `NcSynchronizationStatus` (NotUsed = Inactive): one scale.
@@ -74,15 +74,31 @@ pub struct Monitor {
     ncp: Ncp,
     pub oid: u64,
     pub kind: Kind,
+    /// An audio monitor (MaAudio*Monitor, level 5: presence, peaks, clock); false for a plain
+    /// NcReceiverMonitor / NcSenderMonitor, whose level-5 setters do nothing.
+    audio: bool,
 }
 
 impl Ncp {
     /// A monitor for an IS-04 receiver (`kind` Receiver) or sender, `role` unique in the device
     /// (e.g. "s03-in"), carrying `channels` audio channels.
     pub fn add_monitor(&self, kind: Kind, role: &str, resource_id: &str, channels: usize) -> Monitor {
-        let (class, resource_type) = match kind {
-            Kind::Receiver => (CLASS_AUDIO_RECEIVER_MONITOR, "receiver"),
-            Kind::Sender => (CLASS_AUDIO_SENDER_MONITOR, "sender"),
+        self.add_monitor_of(kind, role, resource_id, Some(channels))
+    }
+
+    /// A plain BCP-008 monitor (NcReceiverMonitor 1.2.2.1 / NcSenderMonitor 1.2.2.2, no audio
+    /// extension): for a stream that isn't audio (video, data). `set_channels` and
+    /// `set_clock_detail` do nothing on it.
+    pub fn add_plain_monitor(&self, kind: Kind, role: &str, resource_id: &str) -> Monitor {
+        self.add_monitor_of(kind, role, resource_id, None)
+    }
+
+    fn add_monitor_of(&self, kind: Kind, role: &str, resource_id: &str, channels: Option<usize>) -> Monitor {
+        let (class, resource_type) = match (kind, channels.is_some()) {
+            (Kind::Receiver, true) => (CLASS_AUDIO_RECEIVER_MONITOR, "receiver"),
+            (Kind::Sender, true) => (CLASS_AUDIO_SENDER_MONITOR, "sender"),
+            (Kind::Receiver, false) => (CLASS_RECEIVER_MONITOR, "receiver"),
+            (Kind::Sender, false) => (CLASS_SENDER_MONITOR, "sender"),
         };
         let mut props = std::collections::BTreeMap::new();
         props.insert((2, 1), json!(true)); // NcWorker.enabled
@@ -101,12 +117,14 @@ impl Ncp {
         }
         props.insert((4, 10), Value::Null); // synchronizationSourceId
         props.insert((4, 14), json!(true)); // autoResetCountersAndMessages
-        props.insert((5, 1), json!(vec![false; channels]));
-        props.insert((5, 2), json!(vec![-128; channels]));
-        props.insert((5, 3), json!(-60.0));
-        props.insert((5, 4), json!(2000));
-        props.insert((5, 5), json!(channels));
-        props.insert((5, 6), Value::Null); // clock (MaClockStatus)
+        if let Some(channels) = channels {
+            props.insert((5, 1), json!(vec![false; channels]));
+            props.insert((5, 2), json!(vec![-128; channels]));
+            props.insert((5, 3), json!(-60.0));
+            props.insert((5, 4), json!(2000));
+            props.insert((5, 5), json!(channels));
+            props.insert((5, 6), Value::Null); // clock (MaClockStatus)
+        }
         let o = Object {
             class_id: class.to_vec(),
             role: role.to_string(),
@@ -124,7 +142,7 @@ impl Ncp {
         };
         let oid = self.add_object(o);
         self.update_health();
-        Monitor { ncp: self.clone(), oid, kind }
+        Monitor { ncp: self.clone(), oid, kind, audio: channels.is_some() }
     }
 }
 
@@ -202,6 +220,9 @@ impl Monitor {
     /// The clock's detail (`clock`, 5p6, an `MaClockStatus`; `mxl_function::clock::Poll::detail`),
     /// or null on a leg that doesn't use the clock.
     pub fn set_clock_detail(&self, detail: Option<&Value>) {
+        if !self.audio {
+            return;
+        }
         self.ncp.set_internal(self.oid, (5, 6), detail.cloned().unwrap_or(Value::Null));
     }
 
@@ -228,6 +249,9 @@ impl Monitor {
 
     /// The per-channel presence and peaks (our extension); notified only when they change.
     pub fn set_channels(&self, presence: &[bool], peak_db: &[i16]) {
+        if !self.audio {
+            return;
+        }
         self.ncp.set_internal(self.oid, (5, 1), json!(presence));
         self.ncp.set_internal(self.oid, (5, 2), json!(peak_db));
         self.ncp.set_internal(self.oid, (5, 5), json!(presence.len()));
@@ -322,6 +346,28 @@ mod tests {
             serial: "1".into(),
             device_name: "dev".into(),
         })
+    }
+
+    #[test]
+    fn a_plain_sender_monitor_is_the_standard_class_without_audio() {
+        // a video sender (intercom-27's JPEG XS): NcSenderMonitor 1.2.2.2, no level 5
+        let d = device();
+        let m = d.add_plain_monitor(Kind::Sender, "v01-out", "5b2f0c7e-1a3d-5e4f-9a8b-7c6d5e4f3a2b");
+        let found = d.invoke(ROOT_OID, (2, 4), &json!({ "classId": [1, 2, 2, 2], "includeDerived": false, "recurse": true }));
+        let list = found.value.unwrap();
+        assert_eq!(list.as_array().unwrap().len(), 1);
+        assert_eq!(list[0]["classId"], json!([1, 2, 2, 2]));
+        let get = |l, i| d.invoke(m.oid, (1, 1), &json!({ "id": { "level": l, "index": i } })).to_json();
+        assert_eq!(get(3, 1)["value"], json!(0)); // overallStatus Inactive
+        assert!(get(5, 1)["status"].as_u64().unwrap() >= 400, "no audio presence on a plain monitor");
+        // the audio setters do nothing
+        m.set_channels(&[true], &[-6]);
+        m.set_clock_detail(Some(&json!({ "portState": "SLAVE" })));
+        assert!(get(5, 1)["status"].as_u64().unwrap() >= 400);
+        assert!(get(5, 6)["status"].as_u64().unwrap() >= 400);
+        // BCP-008 status still works, and MaDeviceHealth counts it
+        m.set_status(Domain::Connection, Status::Healthy, None);
+        assert_eq!(get(3, 1)["value"], json!(1));
     }
 
     #[test]
