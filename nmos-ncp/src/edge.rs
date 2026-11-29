@@ -15,9 +15,11 @@
 //!   updated. Leased with another token (or null): `Conflict` (409) naming the owner.
 //! - `Release(token)`: the matching token frees the port (`Free`, no owner, lock off). Another token: 409. `null` on
 //!   a port nobody leases: `Free` (the router saying "no lease here", which ends `Unknown`).
-//! - `SetPathLock(token, locked)`: the matching token sets `lockedPath`. Unlocked, it locks again by itself after
-//!   [`RELOCK_AFTER`] unless the lease is released first (a router dying between "clear" and "set" leaves no panel
-//!   open); the application calls [`Ncp::edge_tick`] to run that.
+//! - `SetPathLock(token, locked)`: the matching token sets `lockedPath`. A path that WAS locked and is unlocked (the
+//!   router's "clear, take, set" on a `path` lease) locks again by itself after [`RELOCK_AFTER`] unless it's locked
+//!   again or the lease is released first, so a router dying between "clear" and "set" leaves no panel open; the
+//!   application calls [`Ncp::edge_tick`] to run that. A lease whose path was never locked (a `control` lease: the
+//!   owner drives the port itself) stays unlocked.
 //! - `ReportPeer(source, model|null)`: `peer` = model, `peerReportedBy` = source (no token: several reporters).
 
 use std::time::{Duration, Instant};
@@ -119,8 +121,10 @@ pub(crate) fn invoke(ncp: &Ncp, oid: u64, index: i64, args: &Value) -> MethodRes
                 };
                 match (held, token) {
                     (Some(h), Some(t)) if h == t => {
+                        // the re-lock window opens only when a locked path is unlocked
+                        let was_locked = g.objects[&oid].props.get(&(4, 9)).and_then(Value::as_bool) == Some(true);
                         if let Some(l) = g.edge.get_mut(&oid) {
-                            l.unlocked_at = (!locked).then(Instant::now);
+                            l.unlocked_at = (!locked && was_locked).then(Instant::now);
                         }
                         set(&mut g, 9, json!(locked), &mut changed);
                         MethodResult::ok_empty()
@@ -462,6 +466,11 @@ mod tests {
         let p = n.add_edge_port("aes-1-2", &aes("AES 1/2", vec![392, 393]), false).unwrap();
         n.invoke(p.oid, (4, 2), &json!({ "token": null }));
         let t = n.invoke(p.oid, (4, 1), &json!({ "owner": "o", "token": null })).value.unwrap();
+        // a control lease: never locked, an unlock opens no re-lock window
+        n.invoke(p.oid, (4, 3), &json!({ "token": t, "locked": false }));
+        assert!(n.inner.lock().unwrap().edge[&p.oid].unlocked_at.is_none());
+        // a path lease: locked, then unlocked for a take
+        n.invoke(p.oid, (4, 3), &json!({ "token": t, "locked": true }));
         n.invoke(p.oid, (4, 3), &json!({ "token": t, "locked": false }));
         n.edge_tick();
         assert!(!p.lease().2, "not yet");
@@ -471,6 +480,7 @@ mod tests {
         assert!(p.lease().2, "locked again");
         // a released lease isn't locked again
         n.invoke(p.oid, (4, 3), &json!({ "token": t, "locked": false }));
+        assert!(n.inner.lock().unwrap().edge[&p.oid].unlocked_at.is_some());
         n.invoke(p.oid, (4, 2), &json!({ "token": t }));
         n.edge_tick();
         assert_eq!(p.lease(), (STATE_FREE, None, false));
