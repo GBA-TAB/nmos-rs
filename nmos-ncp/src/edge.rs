@@ -8,9 +8,11 @@
 //! read-only and change only through the lease methods ([`invoke`]), with a token (the caller's proof; IS-12 has no
 //! caller identity, so this makes accidents fail loudly, it isn't security):
 //!
-//! - `Lease(owner, token|null)` -> the token. No lease yet: a new token (`token` null), or the given one (the router
-//!   re-asserting its lease after the bridge restarted; ports start `Unknown` and never take a lease from disk). Leased
-//!   with the same token: ok, `owner` updated. Leased with another token (or null): `Conflict` (409) naming the owner.
+//! - `Lease(owner, token|null)` -> the token. A `Free` port: a new token (`token` null), or the given one. An
+//!   `Unknown` port (after the bridge started; it never takes a lease from disk) is resolved by the router only
+//!   (C-EDGE-4): a token = the router re-asserting its lease (accepted), null = 409 "unknown: waiting for the router's
+//!   re-assert"; for a fresh lease the router first says Release(null). Leased with the same token: ok, `owner`
+//!   updated. Leased with another token (or null): `Conflict` (409) naming the owner.
 //! - `Release(token)`: the matching token frees the port (`Free`, no owner, lock off). Another token: 409. `null` on
 //!   a port nobody leases: `Free` (the router saying "no lease here", which ends `Unknown`).
 //! - `SetPathLock(token, locked)`: the matching token sets `lockedPath`. Unlocked, it locks again by itself after
@@ -41,7 +43,8 @@ pub(crate) struct Lease {
     pub unlocked_at: Option<Instant>,
 }
 
-/// A new token: 128 random bits as hex (std's per-process random keys and the time).
+/// A new token: 128 bits as hex from std's per-process random hash keys and the time. NOT SECRET: it makes accidents
+/// (a second app, a stray call) fail loudly; access control is the network, later IS-10.
 fn new_token() -> String {
     use std::hash::{BuildHasher, Hasher};
     let mut out = String::new();
@@ -76,7 +79,11 @@ pub(crate) fn invoke(ncp: &Ncp, oid: u64, index: i64, args: &Value) -> MethodRes
                 let Some(owner) = args.get("owner").and_then(Value::as_str).filter(|o| !o.is_empty()) else {
                     return MethodResult::err(status::PARAMETER_ERROR, "Lease: owner (a non-empty string) is required");
                 };
+                let unknown = g.objects[&oid].props.get(&(4, 7)).and_then(Value::as_u64) == Some(STATE_UNKNOWN as u64);
                 let token = match (held, token) {
+                    (None, None) if unknown => {
+                        return MethodResult::err(status::CONFLICT, "unknown: waiting for the router's re-assert");
+                    }
                     (None, t) => {
                         let t = t.unwrap_or_else(new_token);
                         g.edge.insert(oid, Lease { token: t.clone(), unlocked_at: None });
@@ -243,9 +250,10 @@ impl Ncp {
         oid
     }
 
-    /// A port in the `ports` block, `role` its connector slug, state `Unknown`, no owner. Refused (C-EDGE-1) when the
-    /// role isn't a slug (`[a-z0-9]+(-[a-z0-9]+)*`) or is already in the block.
-    pub fn add_edge_port(&self, role: &str, info: &EdgePortInfo) -> Result<EdgePort, String> {
+    /// A port in the `ports` block, `role` its connector slug, state `Unknown`, no owner. `locked`: its path's lock as
+    /// the application restored it from its own IS-08 map (fail closed, C-EDGE-4: the lease never comes from disk, the
+    /// lock does). Refused (C-EDGE-1) when the role isn't a slug (`[a-z0-9]+(-[a-z0-9]+)*`) or is already in the block.
+    pub fn add_edge_port(&self, role: &str, info: &EdgePortInfo, locked: bool) -> Result<EdgePort, String> {
         if !is_slug(role) {
             return Err(format!("edge port role '{role}' isn't a slug ([a-z0-9]+(-[a-z0-9]+)*)"));
         }
@@ -266,7 +274,7 @@ impl Ncp {
         }
         props.insert((4, 7), json!(0)); // state: Unknown
         props.insert((4, 8), Value::Null); // owner
-        props.insert((4, 9), json!(false)); // lockedPath
+        props.insert((4, 9), json!(locked)); // lockedPath
         props.insert((4, 10), Value::Null); // peer
         props.insert((4, 11), Value::Null); // peerReportedBy
         let o = Object {
@@ -382,12 +390,12 @@ mod tests {
     #[test]
     fn ports_live_in_their_block_and_start_unknown() {
         let n = ncp();
-        let p = n.add_edge_port("aes-3-4", &aes("AES 3/4", vec![394, 395])).unwrap();
-        let q = n.add_edge_port("aes-5-6", &aes("AES 5/6", vec![396, 397])).unwrap();
+        let p = n.add_edge_port("aes-3-4", &aes("AES 3/4", vec![394, 395]), false).unwrap();
+        let q = n.add_edge_port("aes-5-6", &aes("AES 5/6", vec![396, 397]), false).unwrap();
         // C-EDGE-1: slug roles, unique in the block
-        assert!(n.add_edge_port("aes-3-4", &aes("again", vec![])).unwrap_err().contains("already"));
+        assert!(n.add_edge_port("aes-3-4", &aes("again", vec![]), false).unwrap_err().contains("already"));
         for bad in ["AES-3-4", "aes--3", "-aes", "aes 3", ""] {
-            assert!(n.add_edge_port(bad, &aes("x", vec![])).is_err(), "{bad}");
+            assert!(n.add_edge_port(bad, &aes("x", vec![]), false).is_err(), "{bad}");
         }
         // the block is a root member; the ports are the block's
         let root = n.invoke(ROOT_OID, (1, 1), &json!({ "id": { "level": 2, "index": 2 } })).value.unwrap();
@@ -412,9 +420,13 @@ mod tests {
     #[test]
     fn leases_go_by_token() {
         let n = ncp();
-        let p = n.add_edge_port("aes-3-4", &aes("AES 3/4", vec![394, 395])).unwrap();
+        let p = n.add_edge_port("aes-3-4", &aes("AES 3/4", vec![394, 395]), false).unwrap();
         let call = |i: i64, a: Value| n.invoke(p.oid, (4, i), &a).to_json();
-        // "no lease here" ends Unknown
+        // Unknown is the router's to resolve: a fresh Lease(null) is refused, "no lease here" ends it
+        let r = call(1, json!({ "owner": "mixer/x", "token": null }));
+        assert_eq!(r["status"], 409);
+        assert!(r["errorMessage"].as_str().unwrap().contains("waiting for the router"));
+        assert_eq!(p.lease(), (STATE_UNKNOWN, None, false));
         assert_eq!(call(2, json!({ "token": null }))["status"], 200);
         assert_eq!(p.lease(), (STATE_FREE, None, false));
         let t = call(1, json!({ "owner": "intercom/prodigy-1-p2", "token": null }))["value"].as_str().unwrap().to_string();
@@ -438,7 +450,7 @@ mod tests {
         assert_eq!(call(2, json!({ "token": t }))["status"], 200);
         assert_eq!(p.lease(), (STATE_FREE, None, false));
         // after a bridge restart the router re-asserts the token it holds
-        let q = n.add_edge_port("aes-5-6", &aes("AES 5/6", vec![396, 397])).unwrap();
+        let q = n.add_edge_port("aes-5-6", &aes("AES 5/6", vec![396, 397]), false).unwrap();
         let r = n.invoke(q.oid, (4, 1), &json!({ "owner": "intercom/prodigy-1-p3", "token": "kept-by-the-router" })).to_json();
         assert_eq!(r["value"], "kept-by-the-router");
         assert_eq!(q.lease().0, STATE_LEASED);
@@ -447,7 +459,8 @@ mod tests {
     #[test]
     fn an_unlocked_path_locks_again_unless_released() {
         let n = ncp();
-        let p = n.add_edge_port("aes-1-2", &aes("AES 1/2", vec![392, 393])).unwrap();
+        let p = n.add_edge_port("aes-1-2", &aes("AES 1/2", vec![392, 393]), false).unwrap();
+        n.invoke(p.oid, (4, 2), &json!({ "token": null }));
         let t = n.invoke(p.oid, (4, 1), &json!({ "owner": "o", "token": null })).value.unwrap();
         n.invoke(p.oid, (4, 3), &json!({ "token": t, "locked": false }));
         n.edge_tick();
@@ -461,5 +474,12 @@ mod tests {
         n.invoke(p.oid, (4, 2), &json!({ "token": t }));
         n.edge_tick();
         assert_eq!(p.lease(), (STATE_FREE, None, false));
+    }
+
+    #[test]
+    fn a_restored_lock_starts_closed() {
+        let n = ncp();
+        let p = n.add_edge_port("aes-7-8", &aes("AES 7/8", vec![398, 399]), true).unwrap();
+        assert_eq!(p.lease(), (STATE_UNKNOWN, None, true));
     }
 }
