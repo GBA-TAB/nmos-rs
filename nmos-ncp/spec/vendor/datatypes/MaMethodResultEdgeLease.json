@@ -1,0 +1,17 @@
+{
+  "description": "What Lease returns",
+  "name": "MaMethodResultEdgeLease",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The lease token (keep it: Release, SetPathLock and the re-assert after a bridge start need it)",
+      "name": "value",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": "NcMethodResult",
+  "constraints": null
+}

@@ -1,0 +1,23 @@
+{
+  "description": "Which way an edge port carries audio",
+  "name": "MaEdgePortDirection",
+  "type": 3,
+  "items": [
+    {
+      "description": "Into the plant (the device receives on the connector)",
+      "name": "In",
+      "value": 0
+    },
+    {
+      "description": "Out of the plant",
+      "name": "Out",
+      "value": 1
+    },
+    {
+      "description": "In and out on one port (an AES pair with both jacks)",
+      "name": "Both",
+      "value": 2
+    }
+  ],
+  "constraints": null
+}

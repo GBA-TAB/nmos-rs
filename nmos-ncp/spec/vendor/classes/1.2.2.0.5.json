@@ -1,0 +1,289 @@
+{
+ "description": "One physical port of an edge device (an AES pair, a MADI port, an analog or mic input, a Dante or RAV stream), as its bridge presents it (Intercom EDGE-RESOURCES \u00a73, intercom-98 + intercom-33, 2026-11-29). A status monitor, so the port's BCP-008 status (a lock or clock fault on its path, a profile deviation) is its own overallStatus. Members of an NcBlock with role 'ports'; each port's role is a stable slug of its connector ('aes-3-4', 'madi-1'), unchanged across restarts and firmware, because the role path is the address the router stores. The bridge reports what the port is; the router is truth for who has it: state, owner and lockedPath are read-only and change only through the lease methods, which check a token, so a second taker fails loudly instead of silently taking the port (no caller identity in IS-12: this guards against accidents, not abuse; IS-10 later). At bridge start every port is Unknown until the router re-asserts its lease (Lease with the existing token); the bridge never restores a lease from its own disk. A path lock stays fail-closed (PRODIGY-EDGE-BRIDGE \u00a75)",
+ "classId": [
+  1,
+  2,
+  2,
+  0,
+  5
+ ],
+ "name": "MaEdgePort",
+ "fixedRole": null,
+ "properties": [
+  {
+   "description": "What the port is",
+   "id": {
+    "level": 4,
+    "index": 1
+   },
+   "name": "portType",
+   "typeName": "MaEdgePortType",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "In, out, or both (an AES pair with in and out jacks is one port)",
+   "id": {
+    "level": 4,
+    "index": 2
+   },
+   "name": "direction",
+   "typeName": "MaEdgePortDirection",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "Channels on the input side (0 for an output-only port)",
+   "id": {
+    "level": 4,
+    "index": 3
+   },
+   "name": "channelsIn",
+   "typeName": "NcUint32",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "Channels on the output side (0 for an input-only port)",
+   "id": {
+    "level": 4,
+    "index": 4
+   },
+   "name": "channelsOut",
+   "typeName": "NcUint32",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "The connector as printed, or the cable label ('AES 3/4', 'port 2')",
+   "id": {
+    "level": 4,
+    "index": 5
+   },
+   "name": "label",
+   "typeName": "NcString",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "The device's own channel ids behind this port (PRODIGY in/out 394/395), as the bridge's IS-08 map uses them",
+   "id": {
+    "level": 4,
+    "index": 6
+   },
+   "name": "deviceIds",
+   "typeName": "NcUint32",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": true,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "Unknown (bridge start, until the router re-asserts), Free or Leased. A fault is the BCP-008 status, a lock is lockedPath: one source per fact",
+   "id": {
+    "level": 4,
+    "index": 7
+   },
+   "name": "state",
+   "typeName": "MaEdgePortState",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "The lease's owner as the router gave it ('intercom/prodigy-1-p2'); null when not leased",
+   "id": {
+    "level": 4,
+    "index": 8
+   },
+   "name": "owner",
+   "typeName": "NcString",
+   "isReadOnly": true,
+   "isNullable": true,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "The IS-08 lock on the port's outputs (PRODIGY-EDGE-BRIDGE \u00a75): set and cleared by the lease holder through SetPathLock; a cleared lock on a path-owned port re-locks itself after 10 s unless released",
+   "id": {
+    "level": 4,
+    "index": 9
+   },
+   "name": "lockedPath",
+   "typeName": "NcBoolean",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "What is plugged in, when something detects it (a panel driver reports 'rcp-1012'); null when unknown",
+   "id": {
+    "level": 4,
+    "index": 10
+   },
+   "name": "peer",
+   "typeName": "NcString",
+   "isReadOnly": true,
+   "isNullable": true,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "Who reported peer (ReportPeer's source), so a wrong model can be traced; null with peer",
+   "id": {
+    "level": 4,
+    "index": 11
+   },
+   "name": "peerReportedBy",
+   "typeName": "NcString",
+   "isReadOnly": true,
+   "isNullable": true,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "The stream profile on the port's network side, if any ('am824-2ch-panel'); deviations go into the status",
+   "id": {
+    "level": 4,
+    "index": 12
+   },
+   "name": "profile",
+   "typeName": "NcString",
+   "isReadOnly": true,
+   "isNullable": true,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  }
+ ],
+ "methods": [
+  {
+   "description": "Takes the port for owner and returns the lease token. Fails (an error NcMethodStatus, with errorMessage naming the current owner) if the port is leased under another token",
+   "id": {
+    "level": 4,
+    "index": 1
+   },
+   "name": "Lease",
+   "resultDatatype": "MaMethodResultEdgeLease",
+   "parameters": [
+    {
+     "description": "The new owner ('intercom/prodigy-1-p2')",
+     "name": "owner",
+     "typeName": "NcString",
+     "isNullable": false,
+     "isSequence": false,
+     "constraints": null
+    },
+    {
+     "description": "Null to take a free or unknown port; the existing token to re-assert a lease after a bridge start",
+     "name": "token",
+     "typeName": "NcString",
+     "isNullable": true,
+     "isSequence": false,
+     "constraints": null
+    }
+   ],
+   "isDeprecated": false
+  },
+  {
+   "description": "Frees the port and clears lockedPath. Fails if the token is not the lease's",
+   "id": {
+    "level": 4,
+    "index": 2
+   },
+   "name": "Release",
+   "resultDatatype": "NcMethodResult",
+   "parameters": [
+    {
+     "description": "The lease's token",
+     "name": "token",
+     "typeName": "NcString",
+     "isNullable": false,
+     "isSequence": false,
+     "constraints": null
+    }
+   ],
+   "isDeprecated": false
+  },
+  {
+   "description": "Sets or clears lockedPath. Fails if the token is not the lease's",
+   "id": {
+    "level": 4,
+    "index": 3
+   },
+   "name": "SetPathLock",
+   "resultDatatype": "NcMethodResult",
+   "parameters": [
+    {
+     "description": "The lease's token",
+     "name": "token",
+     "typeName": "NcString",
+     "isNullable": false,
+     "isSequence": false,
+     "constraints": null
+    },
+    {
+     "description": "Lock or clear the port's IS-08 outputs",
+     "name": "locked",
+     "typeName": "NcBoolean",
+     "isNullable": false,
+     "isSequence": false,
+     "constraints": null
+    }
+   ],
+   "isDeprecated": false
+  },
+  {
+   "description": "Sets peer and peerReportedBy",
+   "id": {
+    "level": 4,
+    "index": 4
+   },
+   "name": "ReportPeer",
+   "resultDatatype": "NcMethodResult",
+   "parameters": [
+    {
+     "description": "Who detected it ('prodigy-p2 driver')",
+     "name": "source",
+     "typeName": "NcString",
+     "isNullable": false,
+     "isSequence": false,
+     "constraints": null
+    },
+    {
+     "description": "The detected model; null clears peer",
+     "name": "model",
+     "typeName": "NcString",
+     "isNullable": true,
+     "isSequence": false,
+     "constraints": null
+    }
+   ],
+   "isDeprecated": false
+  }
+ ],
+ "events": []
+}

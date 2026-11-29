@@ -350,6 +350,12 @@ impl Ncp {
                 let o = &g.objects[&oid];
                 crate::matrix::read(o, method, args)
             }
+            // an edge port's lease methods (edge.rs, MaEdgePort derives from NcStatusMonitor, so ahead of the monitors'
+            // counters): not in this version, nothing changes
+            (4, _) if derives_from(&class_id, crate::edge::CLASS_EDGE_PORT) => MethodResult::err(
+                status::METHOD_NOT_IMPLEMENTED,
+                format!("MaEdgePort method 4m{} (the lease methods) isn't implemented yet: the port stays Unknown", method.1),
+            ),
             // the monitors' counters and reset (methods at level 4)
             (4, _) if derives_from(&class_id, CLASS_STATUS_MONITOR) => {
                 let name = r.method(&class_id, 4, method.1).and_then(|m| m["name"].as_str()).unwrap_or("").to_string();

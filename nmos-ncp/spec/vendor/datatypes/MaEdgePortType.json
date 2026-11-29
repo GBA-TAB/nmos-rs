@@ -1,0 +1,48 @@
+{
+  "description": "What an edge port is",
+  "name": "MaEdgePortType",
+  "type": 3,
+  "items": [
+    {
+      "description": "An AES3 pair (2 channels per direction)",
+      "name": "AesPair",
+      "value": 0
+    },
+    {
+      "description": "A MADI port",
+      "name": "Madi",
+      "value": 1
+    },
+    {
+      "description": "Analog line inputs",
+      "name": "AnalogIn",
+      "value": 2
+    },
+    {
+      "description": "Analog line outputs",
+      "name": "AnalogOut",
+      "value": 3
+    },
+    {
+      "description": "Microphone inputs (gain, phantom)",
+      "name": "MicIn",
+      "value": 4
+    },
+    {
+      "description": "A Dante flow or channel group",
+      "name": "Dante",
+      "value": 5
+    },
+    {
+      "description": "A RAVENNA / AES67 / 2110-30 stream on the device's network module",
+      "name": "RavStream",
+      "value": 6
+    },
+    {
+      "description": "Anything else; label says what",
+      "name": "Other",
+      "value": 7
+    }
+  ],
+  "constraints": null
+}

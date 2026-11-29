@@ -1,0 +1,23 @@
+{
+  "description": "Who has an edge port",
+  "name": "MaEdgePortState",
+  "type": 3,
+  "items": [
+    {
+      "description": "Bridge start: not yet re-asserted by the router",
+      "name": "Unknown",
+      "value": 0
+    },
+    {
+      "description": "No lease",
+      "name": "Free",
+      "value": 1
+    },
+    {
+      "description": "Leased: owner says to whom",
+      "name": "Leased",
+      "value": 2
+    }
+  ],
+  "constraints": null
+}
