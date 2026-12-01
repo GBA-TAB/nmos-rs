@@ -287,6 +287,8 @@ impl Ncp {
         props.insert((4, 9), json!(locked)); // lockedPath
         props.insert((4, 10), Value::Null); // peer
         props.insert((4, 11), Value::Null); // peerReportedBy
+        props.insert((4, 13), json!([])); // receiverIds
+        props.insert((4, 14), json!([])); // senderIds
         let o = Object {
             class_id: CLASS_EDGE_PORT.to_vec(),
             role: role.into(),
@@ -339,6 +341,13 @@ impl EdgePort {
         for (index, v) in info_props(info) {
             self.ncp.set_internal(self.oid, (4, index), v);
         }
+    }
+
+    /// The NMOS receivers feeding the port's outputs (4p13) and the senders carrying its inputs (4p14), as the edge
+    /// device's routing has them now; each change is a property-changed event (C-EDGE, 33 2026-12-01).
+    pub fn set_streams(&self, receivers: &[String], senders: &[String]) {
+        self.ncp.set_internal(self.oid, (4, 13), json!(receivers));
+        self.ncp.set_internal(self.oid, (4, 14), json!(senders));
     }
 
     /// The port's own status (BCP-008 overallStatus and its message).
@@ -395,6 +404,23 @@ mod tests {
             device_ids: ids,
             profile: None,
         }
+    }
+
+    #[test]
+    fn a_ports_streams_start_empty_and_change_with_an_event() {
+        let n = ncp();
+        let p = n.add_edge_port("aes-3-4", &aes("AES 3/4", vec![394, 395]), false).unwrap();
+        let get = |i| n.invoke(p.oid, (1, 1), &json!({ "id": { "level": 4, "index": i } })).value.unwrap();
+        assert_eq!((get(13), get(14)), (json!([]), json!([])));
+        let mut ev = n.subscribe_changes();
+        p.set_streams(&["rx6".into()], &["snd6".into()]);
+        assert_eq!((get(13), get(14)), (json!(["rx6"]), json!(["snd6"])));
+        let c = ev.try_recv().unwrap();
+        assert_eq!((c.oid, c.property), (p.oid, (4, 13)));
+        // the same again: no event
+        p.set_streams(&["rx6".into()], &["snd6".into()]);
+        assert!(ev.try_recv().is_ok_and(|c| c.property == (4, 14)));
+        assert!(ev.try_recv().is_err());
     }
 
     #[test]

@@ -1,5 +1,5 @@
 {
- "description": "One physical port of an edge device (an AES pair, a MADI port, an analog or mic input, a Dante or RAV stream), as its bridge presents it (Intercom EDGE-RESOURCES \u00a73, intercom-98 + intercom-33, 2026-11-29). A status monitor, so the port's BCP-008 status (a lock or clock fault on its path, a profile deviation) is its own overallStatus. Members of an NcBlock with role 'ports'; each port's role is a stable slug of its connector ('aes-3-4', 'madi-1'), unchanged across restarts and firmware, because the role path is the address the router stores. The bridge reports what the port is; the router is truth for who has it: state, owner and lockedPath are read-only and change only through the lease methods, which check a token, so a second taker fails loudly instead of silently taking the port (no caller identity in IS-12: this guards against accidents, not abuse; IS-10 later). At bridge start every port is Unknown until the router re-asserts its lease (Lease with the existing token); the bridge never restores a lease from its own disk. A path lock stays fail-closed (PRODIGY-EDGE-BRIDGE \u00a75)",
+ "description": "One physical port of an edge device (an AES pair, a MADI port, an analog or mic input, a Dante or RAV stream), as its bridge presents it (Intercom EDGE-RESOURCES §3, intercom-98 + intercom-33, 2026-11-29). A status monitor, so the port's BCP-008 status (a lock or clock fault on its path, a profile deviation) is its own overallStatus. Members of an NcBlock with role 'ports'; each port's role is a stable slug of its connector ('aes-3-4', 'madi-1'), unchanged across restarts and firmware, because the role path is the address the router stores. The bridge reports what the port is; the router is truth for who has it: state, owner and lockedPath are read-only and change only through the lease methods, which check a token, so a second taker fails loudly instead of silently taking the port (no caller identity in IS-12: this guards against accidents, not abuse; IS-10 later). At bridge start every port is Unknown until the router re-asserts its lease (Lease with the existing token); the bridge never restores a lease from its own disk. A path lock stays fail-closed (PRODIGY-EDGE-BRIDGE §5)",
  "classId": [
   1,
   2,
@@ -123,7 +123,7 @@
    "constraints": null
   },
   {
-   "description": "The IS-08 lock on the port's outputs (PRODIGY-EDGE-BRIDGE \u00a75): set and cleared by the lease holder through SetPathLock; a cleared lock on a path-owned port re-locks itself after 10 s unless released",
+   "description": "The IS-08 lock on the port's outputs (PRODIGY-EDGE-BRIDGE §5): set and cleared by the lease holder through SetPathLock; a cleared lock on a path-owned port re-locks itself after 10 s unless released",
    "id": {
     "level": 4,
     "index": 9
@@ -175,6 +175,34 @@
    "isReadOnly": true,
    "isNullable": true,
    "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "The NMOS ids of the receivers whose audio leaves through this port's outputs, as the bridge's IS-08 map routes them now; empty when no NMOS stream feeds the port (MADI, analog without a RAV path). Changes on a map or stream change, with a property-changed event",
+   "id": {
+    "level": 4,
+    "index": 13
+   },
+   "name": "receiverIds",
+   "typeName": "NcString",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": true,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "The NMOS ids of the senders that carry what comes in at this port's inputs, as the bridge's IS-08 map routes them now; empty when no NMOS stream carries it. Changes on a map or stream change, with a property-changed event",
+   "id": {
+    "level": 4,
+    "index": 14
+   },
+   "name": "senderIds",
+   "typeName": "NcString",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": true,
    "isDeprecated": false,
    "constraints": null
   }
