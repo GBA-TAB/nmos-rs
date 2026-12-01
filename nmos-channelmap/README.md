@@ -54,9 +54,12 @@ It is derived from the device as it is now. The side is read from the outputs: n
 post-RX, a source is pre-TX, and a mix of the two is both. A function puts it in its descriptor
 part: `json!({ "channelMapping": map.descriptor(), ... })`.
 
-## The mapped reader (feature `reader`)
+## The mapped reader (not in this repo)
 
-The read side of a post-RX map: `reader::MappedReader::new(&picks)`, one `(flow, channel)` or none
+It needs libmxl, so it did not move to nmos-rs with this crate (the `reader` feature is gone here).
+It stays with the MXL fork (GBA-TAB/mxl), to become the crate `nmos-channelmap-reader` there.
+
+The read side of a post-RX map: `MappedReader::new(&picks)`, one `(flow, channel)` or none
 per channel the function processes.
 - **One read per distinct flow, per block.** All flows are read at the same index, so the channels
   stay aligned (one MXL clock per domain).
@@ -82,5 +85,4 @@ step.
 - mxl-audio-meter (`nmos/is08.rs`): what each slot meters.
 - mxl-2110-bridge (`srt-2110-gateway`, pre-TX): its send streams, elastic (`capacity`).
 
-`cargo test -p nmos-channelmap --features reader`: 9 tests, plus the reader against a tmpfs
-domain (skipped without libmxl; `MXL_LIB` names it).
+`cargo test -p nmos-channelmap`. The reader's test against a tmpfs domain went with the reader.

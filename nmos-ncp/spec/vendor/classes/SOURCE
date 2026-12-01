@@ -1,0 +1,12 @@
+The class files here are copied verbatim from GBA-TAB/mxl-orchestrator proposal-models/classes/,
+where that repo holds them. mxl-orchestrator stays the source: diff against it to see drift.
+
+1.2.2.0.5.json = mxl-orchestrator 09ee23a (C-EDGE-6)
+
+The other files came with GBA-TAB/mxl rust/nmos-ncp at a63b9b8. No source commit is recorded for
+them there. Compared on 2026-12-01 with mxl-orchestrator 09ee23a:
+
+1.2.0.1.json      identical to proposal-models/classes/1.2.0.1.json (last changed there in 7284c71)
+1.2.2.0.4.json    identical to proposal-models/classes/1.2.2.0.4.json (last changed there in f4d7d7b)
+1.2.2.1.0.1.json  not in proposal-models/classes/
+1.2.2.2.0.1.json  not in proposal-models/classes/
