@@ -289,6 +289,7 @@ impl Ncp {
         props.insert((4, 11), Value::Null); // peerReportedBy
         props.insert((4, 13), json!([])); // receiverIds
         props.insert((4, 14), json!([])); // senderIds
+        props.insert((4, 15), json!([])); // ownedOutputs
         let o = Object {
             class_id: CLASS_EDGE_PORT.to_vec(),
             role: role.into(),
@@ -310,6 +311,16 @@ impl Ncp {
         self.changed(block, (2, 2));
         Ok(EdgePort { ncp: self.clone(), oid })
     }
+}
+
+/// One channel of an IS-08 output in the device's matrix (MaChannelRef, 4p15 ownedOutputs).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelRef {
+    /// The IS-08 output id, as listed in /outputs (may contain "/").
+    pub output_id: String,
+    /// The output's channel, from 0 (as the keys of /map/active).
+    pub channel: u32,
 }
 
 /// `[a-z0-9]+(-[a-z0-9]+)*`
@@ -348,6 +359,16 @@ impl EdgePort {
     pub fn set_streams(&self, receivers: &[String], senders: &[String]) {
         self.ncp.set_internal(self.oid, (4, 13), json!(receivers));
         self.ncp.set_internal(self.oid, (4, 14), json!(senders));
+    }
+
+    /// The matrix output channels the port owns (4p15, C-EDGE-7): its own outputs and the outputs carrying its
+    /// inputs into the plant, as the device's IS-08 map routes them now. Kept sorted, so an unchanged set sends no
+    /// event; each change is a property-changed event. lockedPath refuses IS-08 changes to any of them.
+    pub fn set_owned_outputs(&self, owned: &[ChannelRef]) {
+        let mut v = owned.to_vec();
+        v.sort();
+        v.dedup();
+        self.ncp.set_internal(self.oid, (4, 15), json!(v));
     }
 
     /// The port's own status (BCP-008 overallStatus and its message).
@@ -404,6 +425,30 @@ mod tests {
             device_ids: ids,
             profile: None,
         }
+    }
+
+    #[test]
+    fn owned_outputs_start_empty_are_sorted_and_change_with_an_event() {
+        let n = ncp();
+        let p = n.add_edge_port("aes-1-2", &aes("AES 1/2", vec![392, 393]), false).unwrap();
+        let get = || n.invoke(p.oid, (1, 1), &json!({ "id": { "level": 4, "index": 15 } })).value.unwrap();
+        assert_eq!(get(), json!([]));
+        let mut ev = n.subscribe_changes();
+        let r = |o: &str, c| ChannelRef { output_id: o.into(), channel: c };
+        p.set_owned_outputs(&[r("rav-tx/5", 1), r("slot-2", 0), r("rav-tx/5", 0), r("slot-2", 0)]);
+        assert_eq!(
+            get(),
+            json!([
+                { "outputId": "rav-tx/5", "channel": 0 },
+                { "outputId": "rav-tx/5", "channel": 1 },
+                { "outputId": "slot-2", "channel": 0 }
+            ])
+        );
+        let c = ev.try_recv().unwrap();
+        assert_eq!((c.oid, c.property), (p.oid, (4, 15)));
+        // the same set in another order: no event
+        p.set_owned_outputs(&[r("slot-2", 0), r("rav-tx/5", 1), r("rav-tx/5", 0)]);
+        assert!(ev.try_recv().is_err());
     }
 
     #[test]

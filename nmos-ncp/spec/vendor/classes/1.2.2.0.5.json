@@ -123,7 +123,7 @@
    "constraints": null
   },
   {
-   "description": "The IS-08 lock on the port's outputs (PRODIGY-EDGE-BRIDGE §5): set and cleared by the lease holder through SetPathLock; a cleared lock on a path-owned port re-locks itself after 10 s unless released",
+   "description": "The IS-08 lock on the port's owned output channels (4p15 ownedOutputs; PRODIGY-EDGE-BRIDGE §5, EDGE-CROSSPOINT-OWNERSHIP §3): while true, IS-08 changes to any channel in ownedOutputs are refused; reading stays free. Set and cleared by the lease holder through SetPathLock; a cleared lock on a path-owned port re-locks itself after 10 s unless released",
    "id": {
     "level": 4,
     "index": 9
@@ -200,6 +200,20 @@
    },
    "name": "senderIds",
    "typeName": "NcString",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": true,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "The matrix output channels this port owns: its own outputs, and the outputs that carry its inputs into the plant, as the device's IS-08 map routes them now. Published whatever the lease state (the lease decides who owns them, lockedPath whether changes are refused). Changes on a map change, with a property-changed event. Absent (an older bridge) = the port's own outputs only",
+   "id": {
+    "level": 4,
+    "index": 15
+   },
+   "name": "ownedOutputs",
+   "typeName": "MaChannelRef",
    "isReadOnly": true,
    "isNullable": false,
    "isSequence": true,

@@ -28,7 +28,7 @@ mod spec_files;
 pub mod ws;
 
 pub use device::{DeviceInfo, MethodResult, Ncp};
-pub use edge::{EdgePort, EdgePortInfo};
+pub use edge::{ChannelRef, EdgePort, EdgePortInfo};
 pub use matrix::{Caller, MatrixObject, SetFn, set_fn};
 pub use monitor::{ChannelReporter, Counter, Domain, Kind, LinkStatus, Monitor, Status, touchpoint};
 pub use presence::Presence;

@@ -89,6 +89,7 @@ pub const DATATYPES: &[&str] = &[
     include_str!("../spec/vendor/datatypes/MaClockStatus.json"),
     include_str!("../spec/vendor/datatypes/MaEdgePortDirection.json"),
     include_str!("../spec/vendor/datatypes/MaEdgePortState.json"),
+    include_str!("../spec/vendor/datatypes/MaChannelRef.json"),
     include_str!("../spec/vendor/datatypes/MaEdgePortType.json"),
     include_str!("../spec/vendor/datatypes/MaMatrixChannelPair.json"),
     include_str!("../spec/vendor/datatypes/MaMatrixColumn.json"),

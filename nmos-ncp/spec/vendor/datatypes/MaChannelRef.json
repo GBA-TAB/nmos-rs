@@ -1,0 +1,25 @@
+{
+  "description": "One channel of an IS-08 output in an edge device's matrix",
+  "name": "MaChannelRef",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The IS-08 output id, as listed in /x-nmos/channelmapping/v1.0/outputs",
+      "name": "outputId",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The output's channel, from 0 (as the keys of /map/active)",
+      "name": "channel",
+      "typeName": "NcUint32",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}
