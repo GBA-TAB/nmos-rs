@@ -266,6 +266,14 @@ impl ChannelMap {
         let requested = body["activation"]["requested_time"].as_str();
         // validate now, whatever the mode: a scheduled action that is already wrong is refused at once
         self.resolve(action)?;
+        // IS-08: an output with a scheduled activation pending is locked until it ran or was cancelled
+        {
+            let st = self.state.lock().unwrap();
+            let locked = action.as_object().into_iter().flat_map(|a| a.keys()).find(|o| st.pending.values().any(|p| p.action.get(o.as_str()).is_some()));
+            if let Some(o) = locked {
+                return Err((423, format!("output {o} is locked by a pending scheduled activation")));
+            }
+        }
         match mode {
             "activate_immediate" => {
                 let (id, act) = self.apply_action(action, mode, None)?;
@@ -646,7 +654,11 @@ pub(crate) mod tests {
         let (_, v) = m.activate(&json!({ "activation": { "mode": "activate_scheduled_relative", "requested_time": "5:0" },
             "action": { "pool": { "2": { "input": "in-rx-a", "channel_index": 0 } } } })).unwrap();
         let id = v.as_object().unwrap().keys().next().unwrap().clone();
+        // the output is locked while that one is pending (IS-08: 423), immediate or scheduled
+        let now = json!({ "activation": { "mode": "activate_immediate" }, "action": { "pool": { "0": { "input": "in-rx-a", "channel_index": 1 } } } });
+        assert_eq!(m.activate(&now).unwrap_err().0, 423);
         assert!(m.cancel(&id));
+        assert_eq!(m.activate(&now).unwrap().0, 200, "free again once cancelled");
         tokio::time::sleep(Duration::from_secs(6)).await;
         assert_eq!(m.map()["pool"][2], None);
         // a scheduled action that is already wrong is refused at once
