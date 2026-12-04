@@ -241,6 +241,12 @@ impl Monitor {
         }
     }
 
+    /// The monitor's userLabel (NcObject 1p6), e.g. a per-slot name a controller shows; None clears
+    /// it. A controller may set it too (it is writable); the last write wins. Notifies only a change.
+    pub fn set_user_label(&self, label: Option<&str>) {
+        self.ncp.set_user_label_internal(self.oid, label);
+    }
+
     pub fn set_overall_message(&self, message: Option<&str>) {
         if self.ncp.set_internal(self.oid, (3, 2), message.map_or(Value::Null, |s| json!(s))) {
             self.ncp.update_health();
@@ -368,6 +374,21 @@ mod tests {
         // BCP-008 status still works, and MaDeviceHealth counts it
         m.set_status(Domain::Connection, Status::Healthy, None);
         assert_eq!(get(3, 1)["value"], json!(1));
+    }
+
+    #[test]
+    fn the_application_sets_a_monitors_user_label_and_a_controller_reads_it() {
+        let d = device();
+        let m = d.add_plain_monitor(Kind::Receiver, "slot-3", "36e0bc11-0d67-58e1-8d7e-41f1a7b4f8ae");
+        let label = || d.invoke(m.oid, (1, 1), &json!({ "id": { "level": 1, "index": 6 } })).value.unwrap();
+        assert_eq!(label(), Value::Null);
+        m.set_user_label(Some("Slot 3: R440 -> caspar"));
+        assert_eq!(label(), json!("Slot 3: R440 -> caspar"));
+        assert!(!d.set_user_label_internal(m.oid, Some("Slot 3: R440 -> caspar")), "the same label is no change");
+        m.set_user_label(None);
+        assert_eq!(label(), Value::Null);
+        m.remove();
+        assert!(!d.set_user_label_internal(m.oid, Some("gone")), "no object, no change");
     }
 
     #[test]

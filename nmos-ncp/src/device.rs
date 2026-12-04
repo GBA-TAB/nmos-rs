@@ -215,6 +215,20 @@ impl Ncp {
         let _ = self.changes.send(Change { oid, property, value, event: PROPERTY_CHANGED });
     }
 
+    /// Sets an object's userLabel (NcObject 1p6) from the application's side; notifies only a real
+    /// change. False when there is no such object or nothing changed.
+    pub(crate) fn set_user_label_internal(&self, oid: u64, label: Option<&str>) -> bool {
+        let mut g = self.inner.lock().unwrap();
+        let Some(o) = g.objects.get_mut(&oid) else { return false };
+        if o.user_label.as_deref() == label {
+            return false;
+        }
+        o.user_label = label.map(str::to_string);
+        drop(g);
+        let _ = self.changes.send(Change { oid, property: (1, 6), value: label.map_or(Value::Null, |s| json!(s)), event: PROPERTY_CHANGED });
+        true
+    }
+
     /// Sets a property from the application's side; notifies only a real change.
     pub(crate) fn set_internal(&self, oid: u64, property: (i64, i64), value: Value) -> bool {
         let mut g = self.inner.lock().unwrap();
