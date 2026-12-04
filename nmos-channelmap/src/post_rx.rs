@@ -8,9 +8,10 @@
 //!
 //! The RT side reads the live map with [`PostRx::read`]: one pick per slot channel (an input
 //! index from [`PostRx::add_input`] and its channel, or unmapped), the whole map at once. A map is
-//! written under a seqlock and the reader never waits: a read during a write says
-//! [`Read::Busy`] and the period goes on with the picks it has, so a new map takes effect at a
-//! period boundary, never in the middle of one (C-AUD-4), and never half.
+//! written under a seqlock and the reader never blocks: a read that meets a write retries a few
+//! times (a write is a few hundred ns), else says [`Read::Busy`] and the period goes on with the
+//! picks it has, so a new map takes effect at a period boundary, never in the middle of one
+//! (C-AUD-4). [`PostRx::read_with`] reads into the caller's own layout, from any number of threads.
 
 use std::sync::atomic::{AtomicU64, Ordering, fence};
 use std::sync::{Arc, Mutex};
@@ -126,23 +127,36 @@ impl PostRx {
     /// [RT] The live picks into `out` ([`PostRx::channels`] long) when they changed since
     /// `generation` (start with 0, an unmapped table). No lock, no allocation, no wait.
     pub fn read(&self, generation: &mut u64, out: &mut [Pick]) -> Read {
-        let s1 = self.seq.load(Ordering::Acquire);
-        if s1 & 1 == 1 {
-            return Read::Busy;
+        self.read_with(generation, out, |p| p)
+    }
+
+    /// [RT] As [`PostRx::read`], each pick converted by `conv` into the caller's own layout (a C
+    /// struct): no scratch copy, so any number of threads may read, each into its own buffer.
+    /// `out` is written only when the map changed: `Unchanged` and a `Busy` found before the copy
+    /// leave it as it was. A write that lands during the copy is retried at once (a map write is a
+    /// few hundred ns); only if writes keep landing for every retry is the result `Busy` with
+    /// `out` partly written and `generation` unchanged, so the next read copies the whole map.
+    pub fn read_with<T>(&self, generation: &mut u64, out: &mut [T], conv: impl Fn(Pick) -> T) -> Read {
+        for _ in 0..16 {
+            let s1 = self.seq.load(Ordering::Acquire);
+            if s1 & 1 == 1 {
+                std::hint::spin_loop();
+                continue;
+            }
+            if s1 / 2 == *generation {
+                return Read::Unchanged;
+            }
+            for (o, w) in out.iter_mut().zip(self.table.iter()) {
+                *o = conv(unpack(w.load(Ordering::Relaxed)));
+            }
+            // the table is read before the seq is checked again
+            fence(Ordering::Acquire);
+            if self.seq.load(Ordering::Relaxed) == s1 {
+                *generation = s1 / 2;
+                return Read::Updated;
+            }
         }
-        if s1 / 2 == *generation {
-            return Read::Unchanged;
-        }
-        for (o, w) in out.iter_mut().zip(self.table.iter()) {
-            *o = unpack(w.load(Ordering::Relaxed));
-        }
-        // the table is read before the seq is checked again
-        fence(Ordering::Acquire);
-        if self.seq.load(Ordering::Relaxed) != s1 {
-            return Read::Busy;
-        }
-        *generation = s1 / 2;
-        Read::Updated
+        Read::Busy
     }
 
     fn write(&self, picks: &[Pick]) {
@@ -232,6 +246,35 @@ mod tests {
         assert!(d.inputs().iter().all(|i| i.id != "in-1"));
         // its index is taken by the next new input
         assert_eq!(d.add_input("in-3", "In 3", "rx-3", 2), 0);
+    }
+
+    #[test]
+    fn read_with_fills_a_c_layout_from_several_threads() {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        #[repr(C)]
+        struct CPick {
+            input: i32,
+            channel: i32,
+        }
+        let d = device();
+        let mut m = Map::new();
+        m.insert("slot-1".into(), vec![Some(("in-2".into(), 1)), None]);
+        d.apply(&m).unwrap();
+        let conv = |p: Pick| p.map_or(CPick { input: -1, channel: -1 }, |(i, c)| CPick { input: i as i32, channel: c as i32 });
+        let readers: Vec<_> = (0..4)
+            .map(|_| {
+                let d = d.clone();
+                std::thread::spawn(move || {
+                    let (mut g, mut out) = (0u64, vec![CPick { input: 9, channel: 9 }; 4]);
+                    assert_eq!(d.read_with(&mut g, &mut out, conv), Read::Updated);
+                    assert_eq!(d.read_with(&mut g, &mut out, conv), Read::Unchanged);
+                    out
+                })
+            })
+            .collect();
+        for r in readers {
+            assert_eq!(r.join().unwrap(), vec![CPick { input: 1, channel: 1 }, CPick { input: -1, channel: -1 }, CPick { input: -1, channel: -1 }, CPick { input: -1, channel: -1 }]);
+        }
     }
 
     #[test]
