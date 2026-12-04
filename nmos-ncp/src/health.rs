@@ -58,6 +58,22 @@ impl Ncp {
         oid
     }
 
+    /// The device's state from the function's status snapshot (C-HLTH-9: `mxl_device_state`,
+    /// computed in one place): the health object's `overallStatus` follows it from here, with or
+    /// without monitors (a device with no monitors is not Inactive by default). The counts and the
+    /// worst monitor are still the monitors'. Adds the health object if there is none yet; a
+    /// value that is already set changes nothing.
+    pub fn set_device_state(&self, state: Status) {
+        {
+            let mut g = self.inner.lock().unwrap();
+            if g.device_state == Some(state as u8) && g.health.is_some() {
+                return;
+            }
+            g.device_state = Some(state as u8);
+        }
+        self.update_health();
+    }
+
     /// Rolls the monitors up into the health object: after a monitor's overallStatus changed,
     /// or a monitor was added or removed.
     pub(crate) fn update_health(&self) {
@@ -75,11 +91,12 @@ impl Ncp {
             }
         }
         let total: u64 = counts.iter().sum();
-        let overall = match &worst {
+        let rolled = match &worst {
             Some((s, ..)) => *s,
             None if counts[1] > 0 => Status::Healthy as u64,
             None => Status::Inactive as u64,
         };
+        let overall = self.inner.lock().unwrap().device_state.map_or(rolled, u64::from);
         // a stable message: it changes with the counts and the worst monitor, not with live values
         let message = worst.as_ref().map(|(s, _, role, m)| {
             let n = counts[*s as usize];
@@ -131,6 +148,22 @@ mod tests {
         assert_eq!(get(h, (3, 2)), json!("1 of 2 monitors unhealthy, first s00-out"));
         b.remove();
         assert_eq!((get(h, (3, 1)), get(h, (4, 1))), (json!(1), json!(1)));
+    }
+
+    #[test]
+    fn the_device_state_from_the_snapshot_wins_with_or_without_monitors() {
+        let d = device();
+        let get = |oid: u64, p: (i64, i64)| d.invoke(oid, (1, 1), &json!({ "id": { "level": p.0, "index": p.1 } })).value.unwrap();
+        // no monitors: the verdict, not Inactive
+        d.set_device_state(Status::Healthy);
+        let h = d.health_oid();
+        assert_eq!((get(h, (3, 1)), get(h, (4, 1))), (json!(1), json!(0)));
+        // a monitor in a worse state: the counts are the monitors', the state the snapshot's
+        let m = d.add_monitor(Kind::Receiver, "in-1", "a", 2);
+        m.set_status(Domain::Connection, Status::PartiallyHealthy, Some("late"));
+        assert_eq!((get(h, (3, 1)), get(h, (4, 4))), (json!(1), json!(1)));
+        d.set_device_state(Status::PartiallyHealthy);
+        assert_eq!(get(h, (3, 1)), json!(2));
     }
 
     #[test]

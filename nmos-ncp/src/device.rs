@@ -118,6 +118,9 @@ pub(crate) struct Inner {
     pub(crate) next_oid: u64,
     /// The device's health object (health.rs), once there is a monitor.
     pub health: Option<u64>,
+    /// The function's own device state ([`Ncp::set_device_state`], C-HLTH-9): the health
+    /// object's overallStatus once set, whatever the monitors say.
+    pub device_state: Option<u8>,
     /// Edge ports' leases (edge.rs), by port oid: never in a property (the token is the caller's proof).
     pub(crate) edge: BTreeMap<u64, crate::edge::Lease>,
 }
@@ -173,7 +176,7 @@ impl Ncp {
         objects.insert(DEVICE_MANAGER_OID, dm);
         objects.insert(CLASS_MANAGER_OID, obj(CLASS_CLASS_MANAGER, "ClassManager", Some(ROOT_OID)));
         let (changes, _) = broadcast::channel(1024);
-        Ncp { inner: Arc::new(Mutex::new(Inner { objects, next_oid: 4, health: None, edge: BTreeMap::new() })), changes }
+        Ncp { inner: Arc::new(Mutex::new(Inner { objects, next_oid: 4, health: None, device_state: None, edge: BTreeMap::new() })), changes }
     }
 
     pub fn subscribe_changes(&self) -> broadcast::Receiver<Change> {
