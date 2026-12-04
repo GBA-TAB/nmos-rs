@@ -15,8 +15,11 @@
 //! write) and refits it to the device's current shape on start. [`ChannelMap::control`] gives the
 //! IS-04 `device.controls` entry, only while there are outputs to map.
 //!
+//! [`post_rx::PostRx`] is the post-RX device ready made (C-AUD-2): receivers as inputs, slots as
+//! outputs, and the live map for the RT loop without a lock.
+//!
 //! The read side of a post-RX map (`MappedReader`: the picked channels of several MXL flows, read as
-//! one block) needs libmxl, so it is not in this repo: it stays with the MXL fork.
+//! one block) needs libmxl, so it is not in this repo: it is the MXL fork's `mxl-mapped-reader` crate.
 //!
 //! The rules it follows are the contract proposal C-AUD-* (mxl-orchestrator
 //! `PROPOSAL-2026-10-12-AUDIO-CHANNEL-MAPPING.md`).
@@ -29,6 +32,7 @@
 
 mod api;
 mod model;
+pub mod post_rx;
 mod store;
 mod time;
 
