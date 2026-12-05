@@ -114,7 +114,7 @@
     "level": 4,
     "index": 8
    },
-   "name": "owner",
+   "name": "leaseOwner",
    "typeName": "NcString",
    "isReadOnly": true,
    "isNullable": true,
