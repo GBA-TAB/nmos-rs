@@ -87,6 +87,25 @@ pub(crate) fn apply_entry(e: &Entry, r: &mut Value, label_owned: bool) {
     }
 }
 
+/// Sets (`Some`) or clears (`None`: the app's label shows again) a resource's user label from a control
+/// path other than the HTTP API: an IS-12 `SetUserLabel` on an object whose touchpoint is this resource
+/// (D9, nmos-ncp). The version is bumped as a PATCH bumps it, so the registrar re-registers it.
+/// An owned label is not for this: the caller checks [`LabelOwner::owns`] first.
+pub fn set_label(store: &Store, id: &str, label: Option<&str>) -> Result<Entry, Refusal> {
+    if let Some(l) = label.filter(|l| l.len() > MAX_LABEL) {
+        return Err(refuse(500, format!("label is {} bytes, this node accepts at most {MAX_LABEL}", l.len())));
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    store
+        .edit(id, |e| {
+            if e.label.as_deref() != label {
+                e.label = label.map(str::to_string);
+                e.version = Some(bump(e.version.as_deref().and_then(parse_version), (now.as_secs(), now.subsec_nanos())));
+            }
+        })
+        .map_err(|e| refuse(500, format!("could not persist the label: {e}")))
+}
+
 /// An IS-04 version `<seconds>:<nanoseconds>` as a comparable pair.
 pub fn parse_version(v: &str) -> Option<(u64, u32)> {
     let (s, n) = v.split_once(':')?;

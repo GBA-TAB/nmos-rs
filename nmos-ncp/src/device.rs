@@ -37,6 +37,7 @@ pub mod status {
     pub const CONFLICT: u16 = 409;
     pub const PARAMETER_ERROR: u16 = 417;
     pub const LOCKED: u16 = 423;
+    pub const DEVICE_ERROR: u16 = 500;
     pub const METHOD_NOT_IMPLEMENTED: u16 = 501;
     pub const PROPERTY_NOT_IMPLEMENTED: u16 = 502;
 }
@@ -123,6 +124,8 @@ pub(crate) struct Inner {
     pub device_state: Option<u8>,
     /// Edge ports' leases (edge.rs), by port oid: never in a property (the token is the caller's proof).
     pub(crate) edge: BTreeMap<u64, crate::edge::Lease>,
+    /// The app's IS-13 store, once linked ([`Ncp::set_annotations`], annotation.rs).
+    pub(crate) annotations: Option<crate::annotation::Annotations>,
 }
 
 /// The device's model, shared by the application (which feeds its monitors) and the control
@@ -176,7 +179,7 @@ impl Ncp {
         objects.insert(DEVICE_MANAGER_OID, dm);
         objects.insert(CLASS_MANAGER_OID, obj(CLASS_CLASS_MANAGER, "ClassManager", Some(ROOT_OID)));
         let (changes, _) = broadcast::channel(1024);
-        Ncp { inner: Arc::new(Mutex::new(Inner { objects, next_oid: 4, health: None, device_state: None, edge: BTreeMap::new() })), changes }
+        Ncp { inner: Arc::new(Mutex::new(Inner { objects, next_oid: 4, health: None, device_state: None, edge: BTreeMap::new(), annotations: None })), changes }
     }
 
     pub fn subscribe_changes(&self) -> broadcast::Receiver<Change> {
@@ -212,20 +215,37 @@ impl Ncp {
         let g = self.inner.lock().unwrap();
         let value = get_property(&g, oid, property).value.unwrap_or(Value::Null);
         drop(g);
+        if property == (1, 6) {
+            self.shown(oid, &value);
+        }
         let _ = self.changes.send(Change { oid, property, value, event: PROPERTY_CHANGED });
+    }
+
+    /// Records the userLabel an object was just notified with (annotation.rs: a store change notifies
+    /// only what moved).
+    fn shown(&self, oid: u64, value: &Value) {
+        if let Some(a) = self.inner.lock().unwrap().annotations.as_mut() {
+            a.shown.insert(oid, value.as_str().map(str::to_string));
+        }
     }
 
     /// Sets an object's userLabel (NcObject 1p6) from the application's side; notifies only a real
     /// change. False when there is no such object or nothing changed.
+    /// With an IS-13 store linked this is the default a stored label wins over: notified only when
+    /// the label shown moves.
     pub(crate) fn set_user_label_internal(&self, oid: u64, label: Option<&str>) -> bool {
         let mut g = self.inner.lock().unwrap();
+        let before = crate::annotation::label_of(&g, oid);
         let Some(o) = g.objects.get_mut(&oid) else { return false };
         if o.user_label.as_deref() == label {
             return false;
         }
         o.user_label = label.map(str::to_string);
+        let now = crate::annotation::label_of(&g, oid);
         drop(g);
-        let _ = self.changes.send(Change { oid, property: (1, 6), value: label.map_or(Value::Null, |s| json!(s)), event: PROPERTY_CHANGED });
+        if now != before {
+            self.changed(oid, (1, 6));
+        }
         true
     }
 
@@ -410,7 +430,7 @@ fn descriptor(g: &Inner, oid: u64) -> Value {
     let o = &g.objects[&oid];
     json!({
         "description": o.role, "role": o.role, "oid": oid, "constantOid": true,
-        "classId": o.class_id, "userLabel": o.user_label, "owner": o.owner,
+        "classId": o.class_id, "userLabel": crate::annotation::label_of(g, oid), "owner": o.owner,
     })
 }
 
@@ -439,7 +459,7 @@ fn get_property(g: &Inner, oid: u64, p: (i64, i64)) -> MethodResult {
         (1, 3) => json!(true),
         (1, 4) => json!(o.owner),
         (1, 5) => json!(o.role),
-        (1, 6) => json!(o.user_label),
+        (1, 6) => json!(crate::annotation::label_of(g, oid)),
         (1, 7) => o.touchpoints.clone(),
         (1, 8) => json!([]),
         (2, 1) if derives_from(&o.class_id, CLASS_BLOCK) => json!(true),
@@ -464,6 +484,9 @@ fn set_property(g: &mut Inner, oid: u64, p: (i64, i64), value: Value) -> MethodR
     };
     if desc["isReadOnly"].as_bool().unwrap_or(true) {
         return MethodResult::err(status::READONLY, format!("{} is read only", desc["name"].as_str().unwrap_or("?")));
+    }
+    if p == (1, 6) && g.annotations.is_some() {
+        return crate::annotation::set_label(g, oid, &value);
     }
     let o = g.objects.get_mut(&oid).unwrap();
     if p == (1, 6) {

@@ -17,6 +17,7 @@
 //! // every ~250 ms: let (on, peaks) = presence.report(now); mon.set_channels(&on, &peaks);
 //! ```
 
+pub mod annotation;
 pub mod classes;
 pub mod device;
 pub mod edge;

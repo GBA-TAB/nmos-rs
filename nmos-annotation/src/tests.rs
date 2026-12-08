@@ -318,3 +318,20 @@ fn the_service_entry() {
         json!({"type": "urn:x-nmos:service:annotation/v1.0", "href": "http://172.30.3.132:9101/x-nmos/annotation/v1.0/"})
     );
 }
+
+#[test]
+fn set_label_from_is12_persists_bumps_the_version_and_clears() {
+    let store = Store::in_memory();
+    let e = set_label(&store, "rx-1", Some("Studio A in")).unwrap();
+    assert_eq!(e.label.as_deref(), Some("Studio A in"));
+    let v1 = parse_version(e.version.as_deref().unwrap()).unwrap();
+    // the same label again: nothing changes, not even the version
+    assert_eq!(set_label(&store, "rx-1", Some("Studio A in")).unwrap().version, e.version);
+    let mut r = json!({"id": "rx-1", "label": "app", "version": "1:0"});
+    apply(&store, &mut r);
+    assert_eq!(r["label"], "Studio A in");
+    // clearing: the app's label shows again; the version still moves on so the registrar re-registers
+    let e2 = set_label(&store, "rx-1", None).unwrap();
+    assert!(e2.label.is_none() && parse_version(e2.version.as_deref().unwrap()).unwrap() > v1);
+    assert!(set_label(&store, "rx-1", Some(&"x".repeat(MAX_LABEL + 1))).is_err());
+}
