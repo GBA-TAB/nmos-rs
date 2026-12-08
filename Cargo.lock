@@ -373,6 +373,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nmos-annotation"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "http-body-util",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+ "tracing",
+]
+
+[[package]]
 name = "nmos-channelmap"
 version = "0.1.0"
 dependencies = [

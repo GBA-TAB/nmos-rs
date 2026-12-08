@@ -175,9 +175,8 @@ pub(crate) fn merge(patch: &Patch, app: &Value, entry: &mut Entry, label_elsewhe
             Ok(())
         }
     };
-    match &patch.label {
-        Field::Set(l) => size("label", l, MAX_LABEL)?,
-        _ => {}
+    if let Field::Set(l) = &patch.label {
+        size("label", l, MAX_LABEL)?;
     }
     if let Field::Set(d) = &patch.description {
         size("description", d, MAX_DESCRIPTION)?;
