@@ -277,6 +277,30 @@ async fn an_owned_label_goes_to_its_owner_and_never_into_the_store() {
     assert_eq!(store.get(RCV).unwrap().description.as_deref(), Some("desk mic"));
 }
 
+#[tokio::test]
+async fn a_stale_stored_label_never_hides_an_owned_one() {
+    let store = Arc::new(Store::open(tmpdir("stale")).unwrap());
+    // a label stored before the owner claimed the receiver (an earlier build, a config move)
+    store.edit(RCV, |e| e.label = Some("old overlay".into())).unwrap();
+    let engine = Arc::new(Engine { renamed: Mutex::new(vec![]), up: true });
+    let app = router(store.clone(), resources, Some(engine.clone()));
+    let p = format!("/x-nmos/annotation/v1.0/node/receivers/{RCV}");
+    // GET and the registered resource show the owner's (the app's) label, not the stale one
+    assert_eq!(call(&app, "GET", &p, None).await.1["label"], "In 3: Ident");
+    let mut reg = resources()[2].1.clone();
+    apply_owned(&store, "receiver", &mut reg, engine.as_ref());
+    assert_eq!(reg["label"], "In 3: Ident");
+    // an owned PATCH renames through the owner and drops the stale label from the store
+    let (s, r, _) = call(&app, "PATCH", &p, Some(json!({"label": "In 3: Mac"}))).await;
+    assert_eq!((s, r["label"].as_str()), (StatusCode::OK, Some("In 3: Mac")));
+    assert_eq!(store.get(RCV).unwrap().label, None);
+    // without an owner, apply() still lays a stored label
+    store.edit(SND, |e| e.label = Some("PGM".into())).unwrap();
+    let mut snd = resources()[1].1.clone();
+    apply(&store, &mut snd);
+    assert_eq!(snd["label"], "PGM");
+}
+
 #[test]
 fn versions_bump_strictly() {
     assert_eq!(bump(Some((5, 1)), (1, 0)), "5:2");

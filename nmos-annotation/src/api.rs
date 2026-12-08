@@ -94,15 +94,15 @@ async fn route(ctx: &Ctx, method: &Method, path: &str, body: &Bytes) -> Response
     let rest = path.trim_start_matches("/x-nmos/annotation").trim_matches('/');
     let parts: Vec<&str> = if rest.is_empty() { vec![] } else { rest.split('/').collect() };
     let listing = |v: Value| if method == Method::OPTIONS { StatusCode::OK.into_response() } else { json_ok(v) };
-    let read_only = method != Method::GET && method != Method::OPTIONS && method != Method::HEAD;
+    let write = method != Method::GET && method != Method::OPTIONS && method != Method::HEAD;
     match parts.as_slice() {
-        [] if !read_only => listing(json!(["v1.0/"])),
-        ["v1.0"] if !read_only => listing(json!(["node/"])),
-        ["v1.0", "node"] if !read_only => {
+        [] if !write => listing(json!(["v1.0/"])),
+        ["v1.0"] if !write => listing(json!(["node/"])),
+        ["v1.0", "node"] if !write => {
             listing(json!(["self/", "sources/", "flows/", "devices/", "senders/", "receivers/"]))
         }
         ["v1.0", "node", "self"] => one(ctx, method, "node", None, body).await,
-        ["v1.0", "node", plural] if kind_of(plural).is_some() && !read_only => {
+        ["v1.0", "node", plural] if kind_of(plural).is_some() && !write => {
             let k = kind_of(plural).unwrap();
             let ids: Vec<Value> = (ctx.resources)()
                 .into_iter()
@@ -132,7 +132,8 @@ async fn one(ctx: &Ctx, method: &Method, kind: &'static str, id: Option<&str>, b
     if *method == Method::GET || *method == Method::HEAD {
         let mut r = app.clone();
         if let Some(e) = ctx.store.get(&rid) {
-            apply_entry(&e, &mut r);
+            let owned = ctx.owner.as_ref().is_some_and(|o| o.owns(kind, &rid));
+            apply_entry(&e, &mut r, owned);
         }
         return json_ok(core(&r));
     }
@@ -149,6 +150,9 @@ async fn one(ctx: &Ctx, method: &Method, kind: &'static str, id: Option<&str>, b
     }
 }
 
+/// One PATCH. The node's rules are checked before anything changes. An owned label is renamed by
+/// its owner before the store is written: if persisting then fails, the owner's rename stands and
+/// the answer is 500 (the label is the owner's config either way; the description/tags are not kept).
 async fn patch(ctx: &Ctx, kind: &str, id: &str, app: &Value, body: &Value) -> Result<Value, Refusal> {
     let p = parse_patch(body)?;
     if !ctx.store.persistent() {
@@ -170,6 +174,10 @@ async fn patch(ctx: &Ctx, kind: &str, id: &str, app: &Value, body: &Value) -> Re
         .edit(id, |e| {
             // merge checks everything before it changes anything: a refusal leaves the entry as it was
             result = merge(&p, app, e, owned.is_some());
+            if owned.is_some() {
+                // an owned label is never the store's: drop a stale one (be's review)
+                e.label = None;
+            }
             if result.is_ok() {
                 let cur = app_version.max(e.version.as_deref().and_then(parse_version));
                 e.version = Some(bump(cur, now()));
@@ -178,7 +186,7 @@ async fn patch(ctx: &Ctx, kind: &str, id: &str, app: &Value, body: &Value) -> Re
         .map_err(|e| Refusal { status: 500, error: format!("could not persist the annotation: {e}") })?;
     result?;
     let mut r = app.clone();
-    apply_entry(&entry, &mut r);
+    apply_entry(&entry, &mut r, owned.is_some());
     if let Some(l) = renamed {
         // the owner's rename reaches the app's resources on its own path; answer what was asked
         r["label"] = json!(l);

@@ -48,13 +48,23 @@ pub fn service_entry(base: &str) -> Value {
 pub fn apply(store: &Store, resource: &mut Value) {
     let Some(id) = resource["id"].as_str() else { return };
     if let Some(e) = store.get(id) {
-        apply_entry(&e, resource);
+        apply_entry(&e, resource, false);
     }
 }
 
-pub(crate) fn apply_entry(e: &Entry, r: &mut Value) {
+/// [`apply`] for an app with a [`LabelOwner`]: an owned resource's label is the owner's (its config
+/// name), never a stored one, even a stale one from before the owner claimed the id.
+pub fn apply_owned(store: &Store, kind: &str, resource: &mut Value, owner: &dyn LabelOwner) {
+    let Some(id) = resource["id"].as_str() else { return };
+    let owned = owner.owns(kind, id);
+    if let Some(e) = store.get(id) {
+        apply_entry(&e, resource, owned);
+    }
+}
+
+pub(crate) fn apply_entry(e: &Entry, r: &mut Value, label_owned: bool) {
     let Some(o) = r.as_object_mut() else { return };
-    if let Some(l) = &e.label {
+    if let (Some(l), false) = (&e.label, label_owned) {
         o.insert("label".into(), json!(l));
     }
     if let Some(d) = &e.description {
