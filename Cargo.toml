@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 [workspace]
-members = ["nmos-ncp", "nmos-channelmap", "xy-matrix"]
+members = ["nmos-ncp", "nmos-channelmap", "xy-matrix", "nmos-annotation"]
 
 resolver = "2"
 
