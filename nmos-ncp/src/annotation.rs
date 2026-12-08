@@ -108,7 +108,8 @@ pub(crate) fn set_label(g: &Inner, oid: u64, value: &Value) -> MethodResult {
 impl Ncp {
     /// Links the device to the app's IS-13 store (its `MXL_STATE_DIR`): userLabels are read from it and
     /// written to it (module doc). `owner`: the app's [`LabelOwner`], whose resources' labels are its
-    /// config names (read-only over IS-12). Inside a tokio runtime, a task notifies the labels an IS-13
+    /// config names (read-only over IS-12); its `owns` is called with the device's lock held, so it must
+    /// never call back into this [`Ncp`] (33's review). Inside a tokio runtime, a task notifies the labels an IS-13
     /// change moves; outside one, call [`Ncp::relabel`] after a store change.
     pub fn set_annotations(&self, store: Arc<Store>, owner: Option<Arc<dyn LabelOwner>>) {
         let mut changes = store.changes();
