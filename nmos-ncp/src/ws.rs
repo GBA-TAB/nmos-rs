@@ -14,8 +14,9 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 
-use crate::device::{Ncp, status};
+use crate::device::{MethodResult, Ncp, status};
 use crate::matrix::Caller;
+use crate::writers::WriterPolicy;
 
 /// Where the WebSocket is served.
 pub const PATH: &str = "/x-nmos/ncp/v1.0/connect";
@@ -38,26 +39,50 @@ where
     std::sync::Arc::new(move |h, u| Box::pin(f(h, u)))
 }
 
-/// The routes to merge into the application's HTTP server; every session anonymous.
+/// The routes to merge into the application's HTTP server: reads open to every session, writes only from the
+/// writers [`WriterPolicy::from_env`] names (`NCP_WRITERS`, C-CTL-6; unset: every session may write, as before).
 pub fn router(ncp: Ncp) -> Router {
-    router_with_auth(ncp, auth_fn(|_, _| async { Some(Caller::default()) }))
+    router_with_writers(ncp, WriterPolicy::from_env())
+}
+
+/// The routes with the given writers: a session is a writer when it presents one's token, else anonymous and
+/// reads only (a write gets 401 Unauthorized).
+pub fn router_with_writers(ncp: Ncp, writers: WriterPolicy) -> Router {
+    let gate = Gate { auth: auth_fn(|_, _| async { Some(Caller::default()) }), writers: Some(std::sync::Arc::new(writers)) };
+    Router::new().route(PATH, get(upgrade)).with_state((ncp, gate))
 }
 
 /// The routes, each session's caller from `auth` (IS-10 style: `Authorization: Bearer`, or the
-/// `access_token` query parameter browsers must use for a WebSocket).
+/// `access_token` query parameter browsers must use for a WebSocket). The application decides what each caller
+/// may write (its `set`, its own C-CTL-6 check); the library refuses nothing.
 pub fn router_with_auth(ncp: Ncp, auth: AuthFn) -> Router {
-    Router::new().route(PATH, get(upgrade)).with_state((ncp, auth))
+    Router::new().route(PATH, get(upgrade)).with_state((ncp, Gate { auth, writers: None }))
 }
 
-async fn upgrade(ws: WebSocketUpgrade, State((ncp, auth)): State<(Ncp, AuthFn)>, headers: HeaderMap, uri: Uri) -> Response {
-    match auth(headers, uri).await {
-        Some(caller) => ws.on_upgrade(move |socket| session(socket, ncp, caller)),
+#[derive(Clone)]
+struct Gate {
+    auth: AuthFn,
+    writers: Option<std::sync::Arc<WriterPolicy>>,
+}
+
+async fn upgrade(ws: WebSocketUpgrade, State((ncp, gate)): State<(Ncp, Gate)>, headers: HeaderMap, uri: Uri) -> Response {
+    if let Some(writers) = &gate.writers {
+        let s = writers.session(&headers, &uri);
+        return ws.on_upgrade(move |socket| session(socket, ncp, s.caller, s.may_write));
+    }
+    match (gate.auth)(headers, uri).await {
+        Some(caller) => ws.on_upgrade(move |socket| session(socket, ncp, caller, true)),
         None => StatusCode::UNAUTHORIZED.into_response(),
     }
 }
 
-/// One message's answer (None: nothing to send back).
+/// One message's answer (None: nothing to send back), for a session that may write.
 pub async fn handle(ncp: &Ncp, caller: &Caller, text: &str, subscriptions: &mut BTreeSet<u64>) -> Option<Value> {
+    handle_as(ncp, caller, true, text, subscriptions).await
+}
+
+/// One message's answer; `may_write` false: a method that is not a read gets 401 Unauthorized (C-CTL-6).
+pub async fn handle_as(ncp: &Ncp, caller: &Caller, may_write: bool, text: &str, subscriptions: &mut BTreeSet<u64>) -> Option<Value> {
     let Ok(msg) = serde_json::from_str::<Value>(text) else {
         return Some(json!({ "messageType": 5, "status": status::BAD_COMMAND_FORMAT, "errorMessage": "not JSON" }));
     };
@@ -75,8 +100,12 @@ pub async fn handle(ncp: &Ncp, caller: &Caller, text: &str, subscriptions: &mut 
                 let method = (c["methodId"]["level"].as_i64().unwrap_or(0), c["methodId"]["index"].as_i64().unwrap_or(0));
                 let args = c.get("arguments").cloned().unwrap_or(json!({}));
                 let result = match c["oid"].as_u64() {
+                    Some(oid) if !may_write && !ncp.is_read_method(oid, method) => MethodResult::err(
+                        status::UNAUTHORIZED,
+                        "C-CTL-6: writes only from the configured controllers (present a writer's bearer token)",
+                    ),
                     Some(oid) => ncp.invoke_async(oid, method, caller, &args).await,
-                    None => crate::device::MethodResult::err(status::BAD_COMMAND_FORMAT, "no oid"),
+                    None => MethodResult::err(status::BAD_COMMAND_FORMAT, "no oid"),
                 };
                 responses.push(json!({ "handle": c["handle"], "result": result.to_json() }));
             }
@@ -90,7 +119,7 @@ pub async fn handle(ncp: &Ncp, caller: &Caller, text: &str, subscriptions: &mut 
     }
 }
 
-async fn session(socket: WebSocket, ncp: Ncp, caller: Caller) {
+async fn session(socket: WebSocket, ncp: Ncp, caller: Caller, may_write: bool) {
     let (mut tx, mut rx) = socket.split();
     let mut changes = ncp.subscribe_changes();
     let mut subscriptions = BTreeSet::new();
@@ -103,7 +132,7 @@ async fn session(socket: WebSocket, ncp: Ncp, caller: Caller) {
                     Message::Close(_) => break,
                     _ => continue,
                 };
-                if let Some(answer) = handle(&ncp, &caller, &text, &mut subscriptions).await {
+                if let Some(answer) = handle_as(&ncp, &caller, may_write, &text, &mut subscriptions).await {
                     if tx.send(Message::Text(answer.to_string())).await.is_err() {
                         break;
                     }
@@ -186,6 +215,46 @@ mod tests {
         }
         let ok = r#"{"messageType":0,"commands":[{"handle":65535,"oid":1,"methodId":{"level":1,"index":1},"arguments":{"id":{"level":1,"index":5}}}]}"#;
         assert_eq!(handle(&ncp, &Caller::default(), ok, &mut subs).await.unwrap()["responses"][0]["handle"], 65535);
+    }
+
+    #[tokio::test]
+    async fn only_writers_may_write_reads_stay_open() {
+        use crate::writers::token_hash_hex;
+        use tokio_tungstenite::tungstenite::Message as T;
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let ncp = device();
+        let writers = WriterPolicy::parse(&format!("router:{}", token_hash_hex("r-secret"))).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(axum::serve(listener, router_with_writers(ncp.clone(), writers)).into_future());
+        // 1m1 Get userLabel (1p6), 1m2 Set userLabel, 2m1 GetMemberDescriptors on the root block
+        let get = json!({ "messageType": 0, "commands": [{ "handle": 1, "oid": 1, "methodId": { "level": 1, "index": 1 }, "arguments": { "id": { "level": 1, "index": 6 } } }] });
+        let set = json!({ "messageType": 0, "commands": [{ "handle": 2, "oid": 1, "methodId": { "level": 1, "index": 2 }, "arguments": { "id": { "level": 1, "index": 6 }, "value": "renamed" } }] });
+        let members = json!({ "messageType": 0, "commands": [{ "handle": 3, "oid": 1, "methodId": { "level": 2, "index": 1 }, "arguments": { "recurse": false } }] });
+        async fn ask(ws: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>, m: &Value) -> Value {
+            ws.send(T::Text(m.to_string())).await.unwrap();
+            let r: Value = serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+            r["responses"][0]["result"].clone()
+        }
+        // anonymous: reads answer, the write is refused and changes nothing
+        let (mut anon, _) = tokio_tungstenite::connect_async(format!("ws://{addr}{PATH}")).await.unwrap();
+        assert_eq!(ask(&mut anon, &get).await["status"], 200);
+        assert_eq!(ask(&mut anon, &members).await["status"], 200);
+        assert_eq!(ask(&mut anon, &set).await["status"], status::UNAUTHORIZED);
+        assert_ne!(ask(&mut anon, &get).await["value"], "renamed");
+        // a wrong token is anonymous
+        let mut bad = format!("ws://{addr}{PATH}").into_client_request().unwrap();
+        bad.headers_mut().insert("authorization", "Bearer nope".parse().unwrap());
+        let (mut bad, _) = tokio_tungstenite::connect_async(bad).await.unwrap();
+        assert_eq!(ask(&mut bad, &set).await["status"], status::UNAUTHORIZED);
+        // the writer, by header and by query
+        let mut req = format!("ws://{addr}{PATH}").into_client_request().unwrap();
+        req.headers_mut().insert("authorization", "Bearer r-secret".parse().unwrap());
+        let (mut w, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+        assert_eq!(ask(&mut w, &set).await["status"], 200);
+        assert_eq!(ask(&mut anon, &get).await["value"], "renamed");
+        let (mut q, _) = tokio_tungstenite::connect_async(format!("ws://{addr}{PATH}?access_token=r-secret")).await.unwrap();
+        assert_eq!(ask(&mut q, &set).await["status"], 200);
     }
 
     #[tokio::test]
