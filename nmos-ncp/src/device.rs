@@ -266,20 +266,20 @@ impl Ncp {
         self.inner.lock().unwrap().objects.get(&oid)?.props.get(&property).cloned()
     }
 
-    /// Invokes a method for a session's caller, waiting for the application where it decides (a
-    /// matrix's `SetPoints`).
     /// Whether a method only reads (its class's descriptor names it `Get*` or `Find*`), so a session that may not
-    /// write may still call it (C-CTL-6, [`crate::writers`]). An unknown object or method counts as a read: it
-    /// changes nothing and gets its own 404 / 501.
+    /// write may still call it (C-CTL-6, [`crate::writers`]). An unknown object counts as a read (it gets its own
+    /// 404); a method the registry has no descriptor for on a known object does not (fail closed: a non-writer gets 401).
     pub fn is_read_method(&self, oid: u64, method: (i64, i64)) -> bool {
         let class_id = { self.inner.lock().unwrap().objects.get(&oid).map(|o| o.class_id.clone()) };
         let Some(class_id) = class_id else { return true };
         match registry().method(&class_id, method.0, method.1).and_then(|m| m["name"].as_str()) {
             Some(name) => name.starts_with("Get") || name.starts_with("Find"),
-            None => true,
+            None => false,
         }
     }
 
+    /// Invokes a method for a session's caller, waiting for the application where it decides (a
+    /// matrix's `SetPoints`).
     pub async fn invoke_async(&self, oid: u64, method: (i64, i64), caller: &crate::matrix::Caller, args: &Value) -> MethodResult {
         if method == (3, 2) {
             let set = {
