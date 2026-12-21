@@ -128,6 +128,19 @@ pub(crate) struct Inner {
     pub(crate) annotations: Option<crate::annotation::Annotations>,
 }
 
+impl Inner {
+    /// The next free oid: skips oids an object took by number ([`Ncp::add_edge_port_at`]), so a fixed oid and the
+    /// counter never collide.
+    pub(crate) fn alloc_oid(&mut self) -> u64 {
+        while self.objects.contains_key(&self.next_oid) {
+            self.next_oid += 1;
+        }
+        let oid = self.next_oid;
+        self.next_oid += 1;
+        oid
+    }
+}
+
 /// The device's model, shared by the application (which feeds its monitors) and the control
 /// sessions (which read it). Cheap to clone.
 #[derive(Clone)]
@@ -189,8 +202,7 @@ impl Ncp {
     /// Adds an object to the root block; returns its oid.
     pub(crate) fn add_object(&self, mut o: Object) -> u64 {
         let mut g = self.inner.lock().unwrap();
-        let oid = g.next_oid;
-        g.next_oid += 1;
+        let oid = g.alloc_oid();
         o.owner = Some(ROOT_OID);
         g.objects.insert(oid, o);
         g.objects.get_mut(&ROOT_OID).unwrap().members.push(oid);

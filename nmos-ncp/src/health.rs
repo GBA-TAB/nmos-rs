@@ -48,8 +48,7 @@ impl Ncp {
             counter_totals: Default::default(),
             matrix: None,
         };
-        let oid = g.next_oid;
-        g.next_oid += 1;
+        let oid = g.alloc_oid();
         g.objects.insert(oid, o);
         g.objects.get_mut(&ROOT_OID).unwrap().members.push(oid);
         g.health = Some(oid);

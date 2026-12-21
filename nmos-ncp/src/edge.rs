@@ -251,8 +251,7 @@ impl Ncp {
             counter_totals: Default::default(),
             matrix: None,
         };
-        let oid = g.next_oid;
-        g.next_oid += 1;
+        let oid = g.alloc_oid();
         g.objects.insert(oid, o);
         g.objects.get_mut(&ROOT_OID).unwrap().members.push(oid);
         drop(g);
@@ -264,6 +263,14 @@ impl Ncp {
     /// the application restored it from its own IS-08 map (fail closed, C-EDGE-4: the lease never comes from disk, the
     /// lock does). Refused (C-EDGE-1) when the role isn't a slug (`[a-z0-9]+(-[a-z0-9]+)*`) or is already in the block.
     pub fn add_edge_port(&self, role: &str, info: &EdgePortInfo, locked: bool) -> Result<EdgePort, String> {
+        self.add_edge_port_at(None, role, info, locked)
+    }
+
+    /// [`Ncp::add_edge_port`] at a fixed `oid` (None: the next free one). A device whose connectors come and go with
+    /// its modules or its session gives each connector the same oid every time (one derived from its role), so a
+    /// router that read the port list once still reaches the port after a reconnect or a restart. Fails if `oid` is
+    /// taken or below 4 (the root block and the managers).
+    pub fn add_edge_port_at(&self, oid: Option<u64>, role: &str, info: &EdgePortInfo, locked: bool) -> Result<EdgePort, String> {
         if !is_slug(role) {
             return Err(format!("edge port role '{role}' isn't a slug ([a-z0-9]+(-[a-z0-9]+)*)"));
         }
@@ -303,8 +310,12 @@ impl Ncp {
             matrix: None,
         };
         let mut g = self.inner.lock().unwrap();
-        let oid = g.next_oid;
-        g.next_oid += 1;
+        let oid = match oid {
+            Some(n) if n < 4 => return Err(format!("oid {n} is reserved")),
+            Some(n) if g.objects.contains_key(&n) => return Err(format!("oid {n} is taken")),
+            Some(n) => n,
+            None => g.alloc_oid(),
+        };
         g.objects.insert(oid, o);
         g.objects.get_mut(&block).unwrap().members.push(oid);
         drop(g);
@@ -425,6 +436,31 @@ mod tests {
             device_ids: ids,
             profile: None,
         }
+    }
+
+    #[test]
+    fn a_port_at_a_fixed_oid_keeps_it_across_remove_and_re_add_and_the_counter_skips_it() {
+        let n = ncp();
+        let p = n.add_edge_port_at(Some(10211), "slot-2-aes-1-2", &aes("AES 1/2", vec![392, 393]), false).unwrap();
+        assert_eq!(p.oid, 10211);
+        // a lease on it goes with the port
+        let t = n.invoke(p.oid, (4, 1), &json!({ "owner": "intercom/p1", "token": null }));
+        assert_eq!(t.to_json()["status"], 409); // Unknown: the router's to resolve first
+        assert_eq!(n.invoke(p.oid, (4, 2), &json!({ "token": null })).to_json()["status"], 200);
+        assert_eq!(n.invoke(p.oid, (4, 1), &json!({ "owner": "intercom/p1", "token": null })).to_json()["status"], 200);
+        p.remove();
+        let q = n.add_edge_port_at(Some(10211), "slot-2-aes-1-2", &aes("AES 1/2", vec![392, 393]), false).unwrap();
+        assert_eq!(q.oid, 10211);
+        assert_eq!(q.lease(), (STATE_UNKNOWN, None, false));
+        // taken or reserved oids are refused, the role check still applies
+        assert!(n.add_edge_port_at(Some(10211), "slot-2-aes-3-4", &aes("AES 3/4", vec![]), false).unwrap_err().contains("taken"));
+        assert!(n.add_edge_port_at(Some(2), "slot-2-aes-3-4", &aes("AES 3/4", vec![]), false).unwrap_err().contains("reserved"));
+        assert!(n.add_edge_port_at(Some(10212), "slot-2-aes-1-2", &aes("again", vec![]), false).unwrap_err().contains("already"));
+        // the counter steps over a fixed oid in its way
+        let next = n.inner.lock().unwrap().next_oid;
+        let f = n.add_edge_port_at(Some(next), "aes-5-6", &aes("AES 5/6", vec![]), false).unwrap();
+        let g = n.add_edge_port("aes-7-8", &aes("AES 7/8", vec![]), false).unwrap();
+        assert_eq!((f.oid, g.oid), (next, next + 1));
     }
 
     #[test]
