@@ -22,7 +22,9 @@
 //!   owner drives the port itself) stays unlocked.
 //! - `ReportPeer(source, model|null, link?)`: `peer` = model, `peerReportedBy` = source, `peerLink` = link (what the
 //!   reporter sees wrong with the link to the peer; absent or null = nothing wrong or not known). No token: several
-//!   reporters.
+//!   reporters. The link note has no owner: any ReportPeer without a link clears it, so a port is meant to have one
+//!   reporter (its panel driver, as on the PRODIGY); two reporters on one port would need peerLink kept per source
+//!   (33's review, 2026-12-27).
 
 use std::time::{Duration, Instant};
 
