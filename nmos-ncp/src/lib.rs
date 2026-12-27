@@ -30,7 +30,7 @@ pub mod writers;
 pub mod ws;
 
 pub use device::{DeviceInfo, MethodResult, Ncp};
-pub use edge::{ChannelRef, EdgePort, EdgePortInfo};
+pub use edge::{ChannelRef, EdgePort, EdgePortInfo, PeerReport};
 pub use matrix::{Caller, MatrixObject, SetFn, set_fn};
 pub use monitor::{ChannelReporter, Counter, Domain, Kind, LinkStatus, Monitor, Status, touchpoint};
 pub use presence::Presence;

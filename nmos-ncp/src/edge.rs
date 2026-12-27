@@ -20,7 +20,9 @@
 //!   again or the lease is released first, so a router dying between "clear" and "set" leaves no panel open; the
 //!   application calls [`Ncp::edge_tick`] to run that. A lease whose path was never locked (a `control` lease: the
 //!   owner drives the port itself) stays unlocked.
-//! - `ReportPeer(source, model|null)`: `peer` = model, `peerReportedBy` = source (no token: several reporters).
+//! - `ReportPeer(source, model|null, link?)`: `peer` = model, `peerReportedBy` = source, `peerLink` = link (what the
+//!   reporter sees wrong with the link to the peer; absent or null = nothing wrong or not known). No token: several
+//!   reporters.
 
 use std::time::{Duration, Instant};
 
@@ -146,6 +148,8 @@ pub(crate) fn invoke(ncp: &Ncp, oid: u64, index: i64, args: &Value) -> MethodRes
                 let model = args.get("model").cloned().filter(|m| m.is_string()).unwrap_or(Value::Null);
                 set(&mut g, 10, model, &mut changed);
                 set(&mut g, 11, json!(source), &mut changed);
+                let link = args.get("link").cloned().filter(|l| l.is_string()).unwrap_or(Value::Null);
+                set(&mut g, 16, link, &mut changed);
                 MethodResult::ok_empty()
             }
             _ => MethodResult::err(status::METHOD_NOT_IMPLEMENTED, format!("no method 4m{index}")),
@@ -294,6 +298,7 @@ impl Ncp {
         props.insert((4, 9), json!(locked)); // lockedPath
         props.insert((4, 10), Value::Null); // peer
         props.insert((4, 11), Value::Null); // peerReportedBy
+        props.insert((4, 16), Value::Null); // peerLink
         props.insert((4, 13), json!([])); // receiverIds
         props.insert((4, 14), json!([])); // senderIds
         props.insert((4, 15), json!([])); // ownedOutputs
@@ -322,6 +327,15 @@ impl Ncp {
         self.changed(block, (2, 2));
         Ok(EdgePort { ncp: self.clone(), oid })
     }
+}
+
+/// A port's peer report ([`EdgePort::peer`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PeerReport {
+    pub model: Option<String>,
+    pub reported_by: Option<String>,
+    pub link: Option<String>,
+    pub senders: Vec<String>,
 }
 
 /// One channel of an IS-08 output in the device's matrix (MaChannelRef, 4p15 ownedOutputs).
@@ -393,6 +407,16 @@ impl EdgePort {
         let g = self.ncp.inner.lock().unwrap();
         let p = |i| g.objects.get(&self.oid).and_then(|o| o.props.get(&(4, i)).cloned()).unwrap_or(Value::Null);
         (p(7).as_u64().unwrap_or(0) as u8, p(8).as_str().map(str::to_string), p(9).as_bool().unwrap_or(false))
+    }
+
+    /// What the reporters said: (peer, peerReportedBy, peerLink), and the port's senders (senderIds, 4p14), so the
+    /// application can set the port's status and its streams' from them.
+    pub fn peer(&self) -> PeerReport {
+        let g = self.ncp.inner.lock().unwrap();
+        let p = |i| g.objects.get(&self.oid).and_then(|o| o.props.get(&(4, i)).cloned()).unwrap_or(Value::Null);
+        let s = |v: Value| v.as_str().map(str::to_string);
+        let senders = p(14).as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        PeerReport { model: s(p(10)), reported_by: s(p(11)), link: s(p(16)), senders }
     }
 
     pub fn remove(&self) {
@@ -563,6 +587,14 @@ mod tests {
         assert_eq!(call(4, json!({ "source": "panel-gw:prodigy-1-p2", "model": "rcp-1012" }))["status"], 200);
         let get = |i| n.invoke(p.oid, (1, 1), &json!({ "id": { "level": 4, "index": i } })).value.unwrap();
         assert_eq!((get(10), get(11)), (json!("rcp-1012"), json!("panel-gw:prodigy-1-p2")));
+        // no link argument (an older reporter): peerLink null; a link note is kept until the next report
+        assert_eq!(get(16), Value::Null);
+        let body = json!({ "source": "panel-gw:prodigy-1-p2", "model": null, "link": "no packets from the device for 4 s" });
+        assert_eq!(call(4, body)["status"], 200);
+        assert_eq!((get(10), get(16)), (Value::Null, json!("no packets from the device for 4 s")));
+        assert_eq!(call(4, json!({ "source": "panel-gw:prodigy-1-p2", "model": "rcp-1012" }))["status"], 200);
+        assert_eq!((get(10), get(16)), (json!("rcp-1012"), Value::Null));
+        assert_eq!(p.peer(), PeerReport { model: Some("rcp-1012".into()), reported_by: Some("panel-gw:prodigy-1-p2".into()), link: None, senders: vec![] });
         // released: free, no owner, unlocked
         assert_eq!(call(2, json!({ "token": t }))["status"], 200);
         assert_eq!(p.lease(), (STATE_FREE, None, false));

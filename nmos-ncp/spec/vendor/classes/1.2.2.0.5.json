@@ -165,6 +165,20 @@
    "constraints": null
   },
   {
+   "description": "What the reporter sees of the link to the peer, when something is wrong with it ('no packets from the device for 12 s'); null when the link is fine or the reporter says nothing about it (an older reporter). Set with peer by ReportPeer, so a port can say why no peer answers",
+   "id": {
+    "level": 4,
+    "index": 16
+   },
+   "name": "peerLink",
+   "typeName": "NcString",
+   "isReadOnly": true,
+   "isNullable": true,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
    "description": "The stream profile on the port's network side, if any ('am824-2ch-panel'); deviations go into the status",
    "id": {
     "level": 4,
@@ -299,7 +313,7 @@
    "isDeprecated": false
   },
   {
-   "description": "Sets peer and peerReportedBy",
+   "description": "Sets peer, peerReportedBy and peerLink",
    "id": {
     "level": 4,
     "index": 4
@@ -318,6 +332,14 @@
     {
      "description": "The detected model; null clears peer",
      "name": "model",
+     "typeName": "NcString",
+     "isNullable": true,
+     "isSequence": false,
+     "constraints": null
+    },
+    {
+     "description": "Optional: what is wrong with the link to the peer ('no packets from the device for 12 s'); null or absent: nothing wrong, or not known",
+     "name": "link",
      "typeName": "NcString",
      "isNullable": true,
      "isSequence": false,
