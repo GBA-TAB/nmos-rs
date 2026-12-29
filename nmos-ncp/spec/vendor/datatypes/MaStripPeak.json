@@ -1,0 +1,25 @@
+{
+  "description": "One strip's meter in its submixer's MaSubmixerMeters",
+  "name": "MaStripPeak",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The strip's role path within the submixer's block, its roles joined with '/' (strips/ch-3)",
+      "name": "role",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Post-fader peak of its loudest channel since the last report, whole dBFS (-128 = silence)",
+      "name": "peakDb",
+      "typeName": "NcInt16",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

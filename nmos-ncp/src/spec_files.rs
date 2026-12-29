@@ -15,6 +15,7 @@ pub const CLASSES: &[&str] = &[
     include_str!("../spec/vendor/classes/1.2.0.6.json"),
     include_str!("../spec/vendor/classes/1.2.0.7.json"),
     include_str!("../spec/vendor/classes/1.2.0.8.json"),
+    include_str!("../spec/vendor/classes/1.2.0.9.json"),
     include_str!("../spec/vendor/classes/1.2.2.0.4.json"),
     include_str!("../spec/vendor/classes/1.2.2.0.5.json"),
     include_str!("../spec/vendor/classes/1.2.2.1.0.1.json"),
@@ -118,6 +119,7 @@ pub const DATATYPES: &[&str] = &[
     include_str!("../spec/vendor/datatypes/MaMethodResultMatrixSet.json"),
     include_str!("../spec/vendor/datatypes/MaMethodResultMatrixSetMasters.json"),
     include_str!("../spec/vendor/datatypes/MaStripKind.json"),
+    include_str!("../spec/vendor/datatypes/MaStripPeak.json"),
     include_str!("../spec/vendor/datatypes/MaStripSource.json"),
     include_str!("../spec/vendor/datatypes/MaSubmixerSection.json"),
 ];

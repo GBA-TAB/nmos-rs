@@ -1,8 +1,8 @@
 //! Application objects with settable properties, in nested blocks: a block under the root or under
 //! another block ([`Ncp::add_block`]), and a worker of any class the registry knows
 //! ([`Ncp::add_worker`]) whose property Set (NcObject 1m2) goes to the application's own
-//! [`PropertySetFn`] instead of the generic store. Mordor Audio's `MaStrip`, `MaSubmixer` and
-//! `MaListenOutput` (1.2.0.6-8, a mixer's strips) use it: a Set there moves a fader through the
+//! [`PropertySetFn`] instead of the generic store. Mordor Audio's `MaStrip`, `MaSubmixer`,
+//! `MaListenOutput` and `MaSubmixerMeters` (1.2.0.6-9, a mixer's strips; the meters are read only) use it: a Set there moves a fader through the
 //! mixer's own control path, so every other client of the mixer sees it, and the mixer's state
 //! stays the truth ([`Worker::publish`] echoes what the mixer did).
 //!
@@ -542,7 +542,7 @@ mod tests {
     #[test]
     fn the_submixer_classes_name_only_known_types() {
         let r = crate::classes::registry();
-        for (id, name) in [(vec![1, 2, 0, 6], "MaStrip"), (vec![1, 2, 0, 7], "MaSubmixer"), (vec![1, 2, 0, 8], "MaListenOutput")] {
+        for (id, name) in [(vec![1, 2, 0, 6], "MaStrip"), (vec![1, 2, 0, 7], "MaSubmixer"), (vec![1, 2, 0, 8], "MaListenOutput"), (vec![1, 2, 0, 9], "MaSubmixerMeters")] {
             let d = r.class_descriptor(&id, true).unwrap();
             assert_eq!(d["name"], name);
             for p in d["properties"].as_array().unwrap() {
@@ -551,7 +551,7 @@ mod tests {
             }
             assert!(derives_from(&id, crate::device::CLASS_WORKER));
         }
-        for t in ["MaStripSource", "MaCategoryTag", "MaSubmixerSection"] {
+        for t in ["MaStripSource", "MaCategoryTag", "MaSubmixerSection", "MaStripPeak"] {
             for f in r.datatype_descriptor(t, true).unwrap()["fields"].as_array().unwrap() {
                 assert!(r.datatype_descriptor(f["typeName"].as_str().unwrap(), false).is_some(), "{t}.{}", f["name"]);
             }

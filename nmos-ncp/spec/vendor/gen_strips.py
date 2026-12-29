@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Generates Mordor Audio's submixer classes: MaStrip (1.2.0.6), MaSubmixer (1.2.0.7), MaListenOutput (1.2.0.8)
-and their datatypes (design: ~/DEV/staged/fc8x STRIPS-IS12.md and SUBMIXER-GENERIC.md, e4 2026-12-29; ids reserved
+"""Generates Mordor Audio's submixer classes: MaStrip (1.2.0.6), MaSubmixer (1.2.0.7), MaListenOutput (1.2.0.8),
+MaSubmixerMeters (1.2.0.9: the strips' meters, one object per submixer) and their datatypes (design: ~/DEV/staged/fc8x STRIPS-IS12.md and SUBMIXER-GENERIC.md, e4 2026-12-29; ids reserved
 in mxl-orchestrator proposal-models). Run from this directory; the JSON files are what the class manager serves
 (spec_files.rs). A dB range is a property's `constraints` (NcParameterConstraintsNumber); a device may narrow it per
 object in runtimePropertyConstraints (1p8)."""
@@ -39,16 +39,20 @@ datatypes = [
         field("tag", "NcString", "The tag in that layer (Commentary, Music, ...)"),
     ]),
     struct("MaSubmixerSection", "A section a submixer offers, and which object or matrix provides it", [
-        field("name", "NcString", "inputs, strips, sends, masters, cue or monitor"),
-        field("provider", "NcString", "strips (MaStrip objects in a block), matrix (an MaMatrix) or object (one worker)"),
+        field("name", "NcString", "inputs, strips, sends, masters, cue, monitor or meters"),
+        field("provider", "NcString", "strips (MaStrip objects in a block), matrix (an MaMatrix) or object (one worker: MaListenOutput, MaSubmixerMeters)"),
         field("role", "NcString", "The provider's role path from the root, its roles joined with '/' (m0/strips, m0-sends)"),
+    ]),
+    struct("MaStripPeak", "One strip's meter in its submixer's MaSubmixerMeters", [
+        field("role", "NcString", "The strip's role path within the submixer's block, its roles joined with '/' (strips/ch-3)"),
+        field("peakDb", "NcInt16", "Post-fader peak of its loudest channel since the last report, whole dBFS (-128 = silence)"),
     ]),
 ]
 
 GAIN = num(-128.0, 12.0, 0.1)
 
 strip = {
-    "description": "Mordor Audio: one strip of a submixer (a channel, a master or a bus) as a control surface sees it: its fader, mute, cue and meter. A property not in controls reads null and refuses a Set (PropertyReadOnly). The device's mixer is the truth: a Set moves the strip through the mixer's own control path, and every client sees the result",
+    "description": "Mordor Audio: one strip of a submixer (a channel, a master or a bus) as a control surface sees it: its fader, mute and cue (its meter is in the submixer's MaSubmixerMeters, role <submixer>/meters). A property not in controls reads null and refuses a Set (PropertyReadOnly). The device's mixer is the truth: a Set moves the strip through the mixer's own control path, and every client sees the result",
     "classId": [1, 2, 0, 6], "name": "MaStrip", "fixedRole": None,
     "properties": [
         prop(3, 1, "kind", "MaStripKind", "Channel, master or bus"),
@@ -62,10 +66,9 @@ strip = {
         prop(3, 9, "cue", "NcBoolean", "Explicitly cued on the submixer's cue bus (a solo also cues, but is not this)", ro=False, nullable=True),
         prop(3, 10, "cuePfl", "NcBoolean", "Channels: true = cued before the fader (PFL), false = after it (AFL); kept for the next cue while not cued. Null where the strip has one cue point", ro=False, nullable=True),
         prop(3, 11, "solo", "NcBoolean", "Soloed (channels)", nullable=True),
-        prop(3, 12, "peakDb", "NcInt16", "Post-fader peak of its loudest channel since the last report, whole dBFS (-128 = silence); reported about ten times a second", nullable=True),
-        prop(3, 13, "controls", "NcString", "Which of gainDb, mute, cue, cuePfl, solo, peakDb this strip has", seq=True),
-        prop(3, 14, "sources", "MaStripSource", "What is patched into each of its channels", seq=True),
-        prop(3, 15, "tags", "MaCategoryTag", "Its category tags, the mixer's own (a bank by category selects on them)", seq=True),
+        prop(3, 12, "controls", "NcString", "Which of gainDb, mute, cue, cuePfl, solo this strip has", seq=True),
+        prop(3, 13, "sources", "MaStripSource", "What is patched into each of its channels", seq=True),
+        prop(3, 14, "tags", "MaCategoryTag", "Its category tags, the mixer's own (a bank by category selects on them)", seq=True),
     ],
     "methods": [],
     "events": [],
@@ -101,10 +104,21 @@ listen = {
     "events": [],
 }
 
-for cls in (strip, submixer, listen):
+meters = {
+    "description": "Mordor Audio: the meters of one submixer's strips in one object (a controller subscribes to it alone for meters, and to the strips for their controls: no meter traffic on a strip). Its peaks change at most rateHz times a second, and only when a value changed. The submixer lists it as its meters section",
+    "classId": [1, 2, 0, 9], "name": "MaSubmixerMeters", "fixedRole": None,
+    "properties": [
+        prop(3, 1, "peaks", "MaStripPeak", "Each strip's peak since the last report, in the strips' order (channels, masters, buses); a strip that came or went shows at the next report", seq=True),
+        prop(3, 2, "rateHz", "NcUint16", "Reports per second at most (the device's setting)"),
+    ],
+    "methods": [],
+    "events": [],
+}
+
+for cls in (strip, submixer, listen, meters):
     with open(f"classes/{'.'.join(map(str, cls['classId']))}.json", "w") as f:
         json.dump(cls, f, indent=2); f.write("\n")
 for d in datatypes:
     with open(f"datatypes/{d['name']}.json", "w") as f:
         json.dump(d, f, indent=2); f.write("\n")
-print(3, "classes,", len(datatypes), "datatypes")
+print(4, "classes,", len(datatypes), "datatypes")

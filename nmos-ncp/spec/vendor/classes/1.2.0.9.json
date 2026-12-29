@@ -1,0 +1,43 @@
+{
+  "description": "Mordor Audio: the meters of one submixer's strips in one object (a controller subscribes to it alone for meters, and to the strips for their controls: no meter traffic on a strip). Its peaks change at most rateHz times a second, and only when a value changed. The submixer lists it as its meters section",
+  "classId": [
+    1,
+    2,
+    0,
+    9
+  ],
+  "name": "MaSubmixerMeters",
+  "fixedRole": null,
+  "properties": [
+    {
+      "description": "Each strip's peak since the last report, in the strips' order (channels, masters, buses); a strip that came or went shows at the next report",
+      "id": {
+        "level": 3,
+        "index": 1
+      },
+      "name": "peaks",
+      "typeName": "MaStripPeak",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": true,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "Reports per second at most (the device's setting)",
+      "id": {
+        "level": 3,
+        "index": 2
+      },
+      "name": "rateHz",
+      "typeName": "NcUint16",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    }
+  ],
+  "methods": [],
+  "events": []
+}

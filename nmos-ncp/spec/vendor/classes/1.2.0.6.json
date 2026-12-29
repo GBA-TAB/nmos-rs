@@ -1,5 +1,5 @@
 {
-  "description": "Mordor Audio: one strip of a submixer (a channel, a master or a bus) as a control surface sees it: its fader, mute, cue and meter. A property not in controls reads null and refuses a Set (PropertyReadOnly). The device's mixer is the truth: a Set moves the strip through the mixer's own control path, and every client sees the result",
+  "description": "Mordor Audio: one strip of a submixer (a channel, a master or a bus) as a control surface sees it: its fader, mute and cue (its meter is in the submixer's MaSubmixerMeters, role <submixer>/meters). A property not in controls reads null and refuses a Set (PropertyReadOnly). The device's mixer is the truth: a Set moves the strip through the mixer's own control path, and every client sees the result",
   "classId": [
     1,
     2,
@@ -169,24 +169,10 @@
       "constraints": null
     },
     {
-      "description": "Post-fader peak of its loudest channel since the last report, whole dBFS (-128 = silence); reported about ten times a second",
+      "description": "Which of gainDb, mute, cue, cuePfl, solo this strip has",
       "id": {
         "level": 3,
         "index": 12
-      },
-      "name": "peakDb",
-      "typeName": "NcInt16",
-      "isReadOnly": true,
-      "isNullable": true,
-      "isSequence": false,
-      "isDeprecated": false,
-      "constraints": null
-    },
-    {
-      "description": "Which of gainDb, mute, cue, cuePfl, solo, peakDb this strip has",
-      "id": {
-        "level": 3,
-        "index": 13
       },
       "name": "controls",
       "typeName": "NcString",
@@ -200,7 +186,7 @@
       "description": "What is patched into each of its channels",
       "id": {
         "level": 3,
-        "index": 14
+        "index": 13
       },
       "name": "sources",
       "typeName": "MaStripSource",
@@ -214,7 +200,7 @@
       "description": "Its category tags, the mixer's own (a bank by category selects on them)",
       "id": {
         "level": 3,
-        "index": 15
+        "index": 14
       },
       "name": "tags",
       "typeName": "MaCategoryTag",
