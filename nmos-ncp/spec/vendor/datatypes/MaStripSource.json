@@ -1,0 +1,49 @@
+{
+  "description": "What is patched into one channel of a strip",
+  "name": "MaStripSource",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The strip's channel, from 0",
+      "name": "channel",
+      "typeName": "NcUint16",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The patch bay's wire name of the source channel (input:in-01#0), null when nothing is patched",
+      "name": "source",
+      "typeName": "NcString",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The IS-04 sender the source receives, when known",
+      "name": "senderId",
+      "typeName": "NcString",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The channel of that sender, from 0",
+      "name": "senderChannel",
+      "typeName": "NcUint16",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The source's own label in the device",
+      "name": "label",
+      "typeName": "NcString",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

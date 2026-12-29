@@ -1,0 +1,38 @@
+{
+  "description": "What a strip is in its submixer",
+  "name": "MaStripKind",
+  "type": 3,
+  "items": [
+    {
+      "description": "An input channel (a track)",
+      "name": "Channel",
+      "value": 0
+    },
+    {
+      "description": "A master: a controllable output strip",
+      "name": "Master",
+      "value": 1
+    },
+    {
+      "description": "A summing bus (no fader of its own)",
+      "name": "Bus",
+      "value": 2
+    },
+    {
+      "description": "An aux send master",
+      "name": "Aux",
+      "value": 3
+    },
+    {
+      "description": "A group or VCA",
+      "name": "Group",
+      "value": 4
+    },
+    {
+      "description": "An effects or external return",
+      "name": "Return",
+      "value": 5
+    }
+  ],
+  "constraints": null
+}

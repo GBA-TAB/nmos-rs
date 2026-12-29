@@ -1,0 +1,230 @@
+{
+  "description": "Mordor Audio: one strip of a submixer (a channel, a master or a bus) as a control surface sees it: its fader, mute, cue and meter. A property not in controls reads null and refuses a Set (PropertyReadOnly). The device's mixer is the truth: a Set moves the strip through the mixer's own control path, and every client sees the result",
+  "classId": [
+    1,
+    2,
+    0,
+    6
+  ],
+  "name": "MaStrip",
+  "fixedRole": null,
+  "properties": [
+    {
+      "description": "Channel, master or bus",
+      "id": {
+        "level": 3,
+        "index": 1
+      },
+      "name": "kind",
+      "typeName": "MaStripKind",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "Its place among the strips of the same kind, in the mixer's own order (from 0)",
+      "id": {
+        "level": 3,
+        "index": 2
+      },
+      "name": "position",
+      "typeName": "NcUint16",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "Its audio channels",
+      "id": {
+        "level": 3,
+        "index": 3
+      },
+      "name": "channels",
+      "typeName": "NcUint16",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "The mixer's label for it (also its userLabel)",
+      "id": {
+        "level": 3,
+        "index": 4
+      },
+      "name": "label",
+      "typeName": "NcString",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "What is patched into it: the patch bay's wire names of its channels, comma separated, empty where nothing is",
+      "id": {
+        "level": 3,
+        "index": 5
+      },
+      "name": "source",
+      "typeName": "NcString",
+      "isReadOnly": true,
+      "isNullable": true,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "The fader, dB (-128 = off). Reads the level it is going to (during a timed fade: the level now), to 0.1 dB",
+      "id": {
+        "level": 3,
+        "index": 6
+      },
+      "name": "gainDb",
+      "typeName": "NcFloat32",
+      "isReadOnly": false,
+      "isNullable": true,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": {
+        "defaultValue": null,
+        "minimum": -128.0,
+        "maximum": 12.0,
+        "step": 0.1
+      }
+    },
+    {
+      "description": "A taper hint for a fader drawn on a screen (mxl-console: travel 0/.0625/.125/.25/.375/.5/.75/1 = -128/-60/-45/-30/-20/-10/0/+12 dB)",
+      "id": {
+        "level": 3,
+        "index": 7
+      },
+      "name": "faderLaw",
+      "typeName": "NcString",
+      "isReadOnly": true,
+      "isNullable": true,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "Muted",
+      "id": {
+        "level": 3,
+        "index": 8
+      },
+      "name": "mute",
+      "typeName": "NcBoolean",
+      "isReadOnly": false,
+      "isNullable": true,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "Explicitly cued on the submixer's cue bus (a solo also cues, but is not this)",
+      "id": {
+        "level": 3,
+        "index": 9
+      },
+      "name": "cue",
+      "typeName": "NcBoolean",
+      "isReadOnly": false,
+      "isNullable": true,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "Channels: true = cued before the fader (PFL), false = after it (AFL); kept for the next cue while not cued. Null where the strip has one cue point",
+      "id": {
+        "level": 3,
+        "index": 10
+      },
+      "name": "cuePfl",
+      "typeName": "NcBoolean",
+      "isReadOnly": false,
+      "isNullable": true,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "Soloed (channels)",
+      "id": {
+        "level": 3,
+        "index": 11
+      },
+      "name": "solo",
+      "typeName": "NcBoolean",
+      "isReadOnly": true,
+      "isNullable": true,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "Post-fader peak of its loudest channel since the last report, whole dBFS (-128 = silence); reported about ten times a second",
+      "id": {
+        "level": 3,
+        "index": 12
+      },
+      "name": "peakDb",
+      "typeName": "NcInt16",
+      "isReadOnly": true,
+      "isNullable": true,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "Which of gainDb, mute, cue, cuePfl, solo, peakDb this strip has",
+      "id": {
+        "level": 3,
+        "index": 13
+      },
+      "name": "controls",
+      "typeName": "NcString",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": true,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "What is patched into each of its channels",
+      "id": {
+        "level": 3,
+        "index": 14
+      },
+      "name": "sources",
+      "typeName": "MaStripSource",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": true,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "Its category tags, the mixer's own (a bank by category selects on them)",
+      "id": {
+        "level": 3,
+        "index": 15
+      },
+      "name": "tags",
+      "typeName": "MaCategoryTag",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": true,
+      "isDeprecated": false,
+      "constraints": null
+    }
+  ],
+  "methods": [],
+  "events": []
+}

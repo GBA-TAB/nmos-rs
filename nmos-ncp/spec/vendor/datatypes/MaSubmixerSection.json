@@ -1,0 +1,33 @@
+{
+  "description": "A section a submixer offers, and which object or matrix provides it",
+  "name": "MaSubmixerSection",
+  "type": 2,
+  "fields": [
+    {
+      "description": "inputs, strips, sends, masters, cue or monitor",
+      "name": "name",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "strips (MaStrip objects in a block), matrix (an MaMatrix) or object (one worker)",
+      "name": "provider",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The provider's role path from the root, its roles joined with '/' (m0/strips, m0-sends)",
+      "name": "role",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

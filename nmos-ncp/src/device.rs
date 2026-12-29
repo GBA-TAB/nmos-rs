@@ -126,6 +126,8 @@ pub(crate) struct Inner {
     pub(crate) edge: BTreeMap<u64, crate::edge::Lease>,
     /// The app's IS-13 store, once linked ([`Ncp::set_annotations`], annotation.rs).
     pub(crate) annotations: Option<crate::annotation::Annotations>,
+    /// The workers of [`Ncp::add_worker`] (worker.rs), by oid: how a property Set applies (None: refused).
+    pub(crate) setters: BTreeMap<u64, Option<crate::worker::PropertySetFn>>,
 }
 
 impl Inner {
@@ -192,7 +194,7 @@ impl Ncp {
         objects.insert(DEVICE_MANAGER_OID, dm);
         objects.insert(CLASS_MANAGER_OID, obj(CLASS_CLASS_MANAGER, "ClassManager", Some(ROOT_OID)));
         let (changes, _) = broadcast::channel(1024);
-        Ncp { inner: Arc::new(Mutex::new(Inner { objects, next_oid: 4, health: None, device_state: None, edge: BTreeMap::new(), annotations: None })), changes }
+        Ncp { inner: Arc::new(Mutex::new(Inner { objects, next_oid: 4, health: None, device_state: None, edge: BTreeMap::new(), annotations: None, setters: BTreeMap::new() })), changes }
     }
 
     pub fn subscribe_changes(&self) -> broadcast::Receiver<Change> {
@@ -211,15 +213,28 @@ impl Ncp {
         oid
     }
 
-    /// Removes an object from the root block.
+    /// Removes an object from its block (the root or a nested one); a block goes with every member in it.
     pub fn remove_object(&self, oid: u64) {
-        let mut g = self.inner.lock().unwrap();
-        if g.objects.remove(&oid).is_none() {
+        if oid <= CLASS_MANAGER_OID {
             return;
         }
-        g.objects.get_mut(&ROOT_OID).unwrap().members.retain(|m| *m != oid);
+        let mut g = self.inner.lock().unwrap();
+        let Some(o) = g.objects.remove(&oid) else { return };
+        let owner = o.owner.unwrap_or(ROOT_OID);
+        if let Some(b) = g.objects.get_mut(&owner) {
+            b.members.retain(|m| *m != oid);
+        }
+        g.setters.remove(&oid);
+        let mut inside = o.members;
+        while let Some(m) = inside.pop() {
+            g.setters.remove(&m);
+            g.edge.remove(&m);
+            if let Some(x) = g.objects.remove(&m) {
+                inside.extend(x.members);
+            }
+        }
         drop(g);
-        self.changed(ROOT_OID, (2, 2));
+        self.changed(owner, (2, 2));
     }
 
     /// Notifies a property's current value to the sessions subscribed to its object.
@@ -293,6 +308,12 @@ impl Ncp {
     /// Invokes a method for a session's caller, waiting for the application where it decides (a
     /// matrix's `SetPoints`).
     pub async fn invoke_async(&self, oid: u64, method: (i64, i64), caller: &crate::matrix::Caller, args: &Value) -> MethodResult {
+        // a worker's property Set goes to the application (worker.rs)
+        if method == (1, 2) {
+            if let Some(r) = self.set_by_application(oid, args, caller).await {
+                return r;
+            }
+        }
         if method == (3, 2) {
             let set = {
                 let g = self.inner.lock().unwrap();
@@ -324,6 +345,10 @@ impl Ncp {
             },
             (1, 2) => {
                 let Some(p) = id(&args["id"]) else { return MethodResult::err(status::PARAMETER_ERROR, "Set: no property id") };
+                // a worker's Set is the application's (worker.rs): only through invoke_async, never the store
+                if g.setters.contains_key(&oid) {
+                    return MethodResult::err(status::READONLY, "this object's properties are set by the application (invoke_async)");
+                }
                 let res = set_property(&mut g, oid, p, args["value"].clone());
                 drop(g);
                 if res.status == status::OK {
@@ -485,7 +510,8 @@ fn get_property(g: &Inner, oid: u64, p: (i64, i64)) -> MethodResult {
         (1, 5) => json!(o.role),
         (1, 6) => json!(crate::annotation::label_of(g, oid)),
         (1, 7) => o.touchpoints.clone(),
-        (1, 8) => json!([]),
+        // runtimePropertyConstraints: a worker's own (worker.rs), else none
+        (1, 8) => o.props.get(&(1, 8)).cloned().unwrap_or(json!([])),
         (2, 1) if derives_from(&o.class_id, CLASS_BLOCK) => json!(true),
         (2, 2) if derives_from(&o.class_id, CLASS_BLOCK) => json!(members(g, oid, false)),
         (3, 1) if oid == CLASS_MANAGER_OID => json!(r.classes().cloned().collect::<Vec<_>>()),

@@ -141,9 +141,12 @@ async fn session(socket: WebSocket, ncp: Ncp, caller: Caller, may_write: bool) {
             c = changes.recv() => {
                 let c = match c {
                     Ok(c) => c,
+                    // the session lost notifications: its controller's copy is wrong from here on. Closed, so the
+                    // controller reconnects and reads again (STRIPS-IS12 §4: meters must not leave a gain stale)
                     Err(RecvError::Lagged(n)) => {
-                        tracing::debug!(n, "IS-12 session fell behind the changes");
-                        continue;
+                        tracing::warn!(n, "IS-12 session fell behind the changes: closed, its controller reads again");
+                        let _ = tx.send(Message::Close(None)).await;
+                        break;
                     }
                     Err(RecvError::Closed) => break,
                 };

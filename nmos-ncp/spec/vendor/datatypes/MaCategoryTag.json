@@ -1,0 +1,25 @@
+{
+  "description": "One category tag of a strip: the device's own tags (a category layer and a tag in it)",
+  "name": "MaCategoryTag",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The category layer (Function, User group, ...)",
+      "name": "layer",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The tag in that layer (Commentary, Music, ...)",
+      "name": "tag",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

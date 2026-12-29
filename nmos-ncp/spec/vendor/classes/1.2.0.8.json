@@ -1,0 +1,109 @@
+{
+  "description": "Mordor Audio: a submixer's listen (monitor) output: level, dim, cut, mono and whether a cue takes it. Its source select is the submixer's monitor matrix. Not a BCP-008 monitor",
+  "classId": [
+    1,
+    2,
+    0,
+    8
+  ],
+  "name": "MaListenOutput",
+  "fixedRole": null,
+  "properties": [
+    {
+      "description": "Its level, dB",
+      "id": {
+        "level": 3,
+        "index": 1
+      },
+      "name": "levelDb",
+      "typeName": "NcFloat32",
+      "isReadOnly": false,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": {
+        "defaultValue": null,
+        "minimum": -60.0,
+        "maximum": 12.0,
+        "step": 0.1
+      }
+    },
+    {
+      "description": "Dimmed",
+      "id": {
+        "level": 3,
+        "index": 2
+      },
+      "name": "dim",
+      "typeName": "NcBoolean",
+      "isReadOnly": false,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "How far a dim lowers it, dB",
+      "id": {
+        "level": 3,
+        "index": 3
+      },
+      "name": "dimDb",
+      "typeName": "NcFloat32",
+      "isReadOnly": false,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": {
+        "defaultValue": null,
+        "minimum": -60.0,
+        "maximum": 0.0,
+        "step": 0.1
+      }
+    },
+    {
+      "description": "Cut (silent)",
+      "id": {
+        "level": 3,
+        "index": 4
+      },
+      "name": "cut",
+      "typeName": "NcBoolean",
+      "isReadOnly": false,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "Summed to mono",
+      "id": {
+        "level": 3,
+        "index": 5
+      },
+      "name": "mono",
+      "typeName": "NcBoolean",
+      "isReadOnly": false,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "A cue takes the output while anything is cued",
+      "id": {
+        "level": 3,
+        "index": 6
+      },
+      "name": "cueInterrupt",
+      "typeName": "NcBoolean",
+      "isReadOnly": false,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    }
+  ],
+  "methods": [],
+  "events": []
+}

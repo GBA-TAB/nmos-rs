@@ -26,6 +26,7 @@ pub mod matrix;
 pub mod monitor;
 pub mod presence;
 mod spec_files;
+pub mod worker;
 pub mod writers;
 pub mod ws;
 
@@ -34,5 +35,6 @@ pub use edge::{ChannelRef, EdgePort, EdgePortInfo, PeerReport};
 pub use matrix::{Caller, MatrixObject, SetFn, set_fn};
 pub use monitor::{ChannelReporter, Counter, Domain, Kind, LinkStatus, Monitor, Status, touchpoint};
 pub use presence::Presence;
+pub use worker::{PropertySet, PropertySetFn, Worker, number_constraint, property_set_fn};
 pub use writers::WriterPolicy;
 pub use ws::{AuthFn, PATH, auth_fn, control, router, router_with_auth, router_with_writers};

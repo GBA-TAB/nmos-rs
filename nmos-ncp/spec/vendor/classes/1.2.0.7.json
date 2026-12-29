@@ -1,0 +1,99 @@
+{
+  "description": "Mordor Audio: what one submixer offers (its sections and where they are) and its cue settings. Found with FindMembersByClassId; a section that is not listed does not exist",
+  "classId": [
+    1,
+    2,
+    0,
+    7
+  ],
+  "name": "MaSubmixer",
+  "fixedRole": null,
+  "properties": [
+    {
+      "description": "The version of this interface (1)",
+      "id": {
+        "level": 3,
+        "index": 1
+      },
+      "name": "interfaceVersion",
+      "typeName": "NcUint16",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "The submixer's id in its device",
+      "id": {
+        "level": 3,
+        "index": 2
+      },
+      "name": "submixerId",
+      "typeName": "NcString",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "The submixer's label",
+      "id": {
+        "level": 3,
+        "index": 3
+      },
+      "name": "label",
+      "typeName": "NcString",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "Its sections",
+      "id": {
+        "level": 3,
+        "index": 4
+      },
+      "name": "sections",
+      "typeName": "MaSubmixerSection",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": true,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "A new cue replaces the others (else they sum)",
+      "id": {
+        "level": 3,
+        "index": 5
+      },
+      "name": "cueExclusive",
+      "typeName": "NcBoolean",
+      "isReadOnly": false,
+      "isNullable": true,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "A solo cues before the fader (else after it)",
+      "id": {
+        "level": 3,
+        "index": 6
+      },
+      "name": "cueSoloPfl",
+      "typeName": "NcBoolean",
+      "isReadOnly": false,
+      "isNullable": true,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    }
+  ],
+  "methods": [],
+  "events": []
+}
