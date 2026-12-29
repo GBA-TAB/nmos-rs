@@ -21,6 +21,11 @@ use crate::writers::WriterPolicy;
 /// Where the WebSocket is served.
 pub const PATH: &str = "/x-nmos/ncp/v1.0/connect";
 
+/// How long one write to a session's socket may take. A controller that stops reading fills its socket and the
+/// write blocks; past this the session is closed like one that lagged (counted in
+/// [`SessionStats::write_timeouts`](crate::SessionStats)), so a stuck controller never holds a session task.
+pub const WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// The IS-04 `Device.controls` entry advertising this device's IS-12 endpoint.
 pub fn control(base_ws: &str) -> Value {
     json!({ "type": "urn:x-nmos:control:ncp/v1.0", "href": format!("{}{}", base_ws.trim_end_matches('/'), PATH) })
@@ -119,6 +124,23 @@ pub async fn handle_as(ncp: &Ncp, caller: &Caller, may_write: bool, text: &str, 
     }
 }
 
+/// One write to a session's socket, at most [`WRITE_TIMEOUT`] long. `false`: the session is over (the socket
+/// failed, or the write timed out: then logged, counted and closed as the Lagged close is).
+async fn write(tx: &mut futures_util::stream::SplitSink<WebSocket, Message>, m: Message, ncp: &Ncp, id: u64, caller: &Caller) -> bool {
+    match tokio::time::timeout(WRITE_TIMEOUT, tx.send(m)).await {
+        Ok(r) => r.is_ok(),
+        Err(_) => {
+            let total = ncp.session_write_timed_out();
+            let principal = caller.principal.as_deref().unwrap_or("anonymous");
+            tracing::warn!(session = id, %principal, timeout_ms = WRITE_TIMEOUT.as_millis() as u64, write_timeouts = total,
+                "IS-12 session's controller stopped reading (a write timed out): closed, its controller reads again");
+            // the socket is full: the Close waits only briefly, then the session drops it
+            let _ = tokio::time::timeout(std::time::Duration::from_millis(100), tx.send(Message::Close(None))).await;
+            false
+        }
+    }
+}
+
 async fn session(socket: WebSocket, ncp: Ncp, caller: Caller, may_write: bool) {
     let (mut tx, mut rx) = socket.split();
     let mut changes = ncp.subscribe_changes();
@@ -134,7 +156,7 @@ async fn session(socket: WebSocket, ncp: Ncp, caller: Caller, may_write: bool) {
                     _ => continue,
                 };
                 if let Some(answer) = handle_as(&ncp, &caller, may_write, &text, &mut subscriptions).await {
-                    if tx.send(Message::Text(answer.to_string())).await.is_err() {
+                    if !write(&mut tx, Message::Text(answer.to_string()), &ncp, id, &caller).await {
                         break;
                     }
                 }
@@ -148,7 +170,7 @@ async fn session(socket: WebSocket, ncp: Ncp, caller: Caller, may_write: bool) {
                         let total = ncp.session_lag_closed();
                         let principal = caller.principal.as_deref().unwrap_or("anonymous");
                         tracing::warn!(session = id, %principal, n, lag_closes = total, "IS-12 session fell behind the changes: closed, its controller reads again");
-                        let _ = tx.send(Message::Close(None)).await;
+                        let _ = tokio::time::timeout(WRITE_TIMEOUT, tx.send(Message::Close(None))).await;
                         break;
                     }
                     Err(RecvError::Closed) => break,
@@ -171,7 +193,7 @@ async fn session(socket: WebSocket, ncp: Ncp, caller: Caller, may_write: bool) {
                     "eventId": { "level": c.event.0, "index": c.event.1 },
                     "eventData": data,
                 }]});
-                if tx.send(Message::Text(n.to_string())).await.is_err() {
+                if !write(&mut tx, Message::Text(n.to_string()), &ncp, id, &caller).await {
                     break;
                 }
             }
@@ -274,7 +296,7 @@ mod tests {
         // answered: the session runs and follows the changes
         ws.send(T::Text(json!({ "messageType": 3, "subscriptions": [] }).to_string())).await.unwrap();
         assert_eq!(serde_json::from_str::<Value>(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap()["messageType"], 4);
-        assert_eq!(ncp.session_stats(), crate::device::SessionStats { opened: 1, lag_closes: 0 });
+        assert_eq!(ncp.session_stats(), crate::device::SessionStats { opened: 1, lag_closes: 0, write_timeouts: 0 });
         // more changes than the channel holds before the session runs again (this thread's runtime)
         for i in 0..3000 {
             ncp.set_object_user_label(crate::device::ROOT_OID, Some(&format!("l{i}")));
@@ -285,7 +307,60 @@ mod tests {
                 Some(Ok(_)) => continue,
             }
         }
-        assert_eq!(ncp.session_stats(), crate::device::SessionStats { opened: 1, lag_closes: 1 });
+        assert_eq!(ncp.session_stats(), crate::device::SessionStats { opened: 1, lag_closes: 1, write_timeouts: 0 });
+    }
+
+    #[tokio::test]
+    async fn a_controller_that_stops_reading_is_closed_after_the_write_timeout() {
+        use tokio_tungstenite::tungstenite::Message as T;
+        let ncp = device();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(axum::serve(listener, router(ncp.clone())).into_future());
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}{PATH}")).await.unwrap();
+        ws.send(T::Text(json!({ "messageType": 3, "subscriptions": [crate::device::ROOT_OID] }).to_string())).await.unwrap();
+        assert_eq!(serde_json::from_str::<Value>(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap()["messageType"], 4);
+        // from here the controller reads nothing: 128 KiB labels at a pace the session keeps up with (never Lagged)
+        // until its socket is full and a write blocks
+        let feeder = {
+            let ncp = ncp.clone();
+            tokio::spawn(async move {
+                let big = "x".repeat(128 * 1024);
+                let mut i = 0u64;
+                loop {
+                    ncp.set_object_user_label(crate::device::ROOT_OID, Some(&format!("{i}{big}")));
+                    i += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            })
+        };
+        // timed from the start: filling the loopback buffers (a few MiB at ~50 MB/s) takes well under a second
+        let start = std::time::Instant::now();
+        let closed_after = loop {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            let s = ncp.session_stats();
+            assert_eq!(s.lag_closes, 0, "the session kept up until its socket was full");
+            if s.write_timeouts == 1 {
+                break start.elapsed();
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(10), "never closed: {s:?}");
+        };
+        feeder.abort();
+        eprintln!("closed {closed_after:?} after the controller stopped reading");
+        assert!(closed_after >= WRITE_TIMEOUT, "closed only after a write waited {WRITE_TIMEOUT:?}: {closed_after:?}");
+        assert!(closed_after < std::time::Duration::from_secs(5), "closed within ~2-3 s: {closed_after:?}");
+        assert_eq!(ncp.session_stats(), crate::device::SessionStats { opened: 1, lag_closes: 0, write_timeouts: 1 });
+        // what was in flight, then the end of the stream
+        let drained = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                match ws.next().await {
+                    Some(Ok(T::Close(_))) | None | Some(Err(_)) => break,
+                    Some(Ok(_)) => continue,
+                }
+            }
+        })
+        .await;
+        assert!(drained.is_ok(), "the server ended the session");
     }
 
     #[tokio::test]

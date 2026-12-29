@@ -140,6 +140,9 @@ pub struct SessionStats {
     pub opened: u64,
     /// Sessions closed because they lagged behind the notifications.
     pub lag_closes: u64,
+    /// Sessions closed because a write to their socket took longer than [`crate::ws::WRITE_TIMEOUT`] (a
+    /// controller that stopped reading). Counted apart from `lag_closes`.
+    pub write_timeouts: u64,
 }
 
 impl Inner {
@@ -179,9 +182,16 @@ fn obj(class_id: &[i64], role: &str, owner: Option<u64>) -> Object {
 }
 
 impl Ncp {
-    /// The IS-12 sessions' counters so far (opened, closed for lagging).
+    /// The IS-12 sessions' counters so far (opened, closed for lagging, closed for a write timeout).
     pub fn session_stats(&self) -> SessionStats {
         self.inner.lock().unwrap().sessions
+    }
+
+    /// A session closed because a write timed out; the device's count of them now.
+    pub(crate) fn session_write_timed_out(&self) -> u64 {
+        let mut g = self.inner.lock().unwrap();
+        g.sessions.write_timeouts += 1;
+        g.sessions.write_timeouts
     }
 
     /// A new IS-12 session's id (1, 2, ...).
