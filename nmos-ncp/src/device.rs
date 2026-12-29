@@ -128,6 +128,18 @@ pub(crate) struct Inner {
     pub(crate) annotations: Option<crate::annotation::Annotations>,
     /// The workers of [`Ncp::add_worker`] (worker.rs), by oid: how a property Set applies (None: refused).
     pub(crate) setters: BTreeMap<u64, Option<crate::worker::PropertySetFn>>,
+    /// The IS-12 sessions' counters (ws.rs, [`Ncp::session_stats`]).
+    pub(crate) sessions: SessionStats,
+}
+
+/// The device's IS-12 sessions so far ([`Ncp::session_stats`]): a load test counts the sessions that fell
+/// behind the changes and were closed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SessionStats {
+    /// Sessions opened (each one's id in the log is its number here, from 1).
+    pub opened: u64,
+    /// Sessions closed because they lagged behind the notifications.
+    pub lag_closes: u64,
 }
 
 impl Inner {
@@ -167,6 +179,25 @@ fn obj(class_id: &[i64], role: &str, owner: Option<u64>) -> Object {
 }
 
 impl Ncp {
+    /// The IS-12 sessions' counters so far (opened, closed for lagging).
+    pub fn session_stats(&self) -> SessionStats {
+        self.inner.lock().unwrap().sessions
+    }
+
+    /// A new IS-12 session's id (1, 2, ...).
+    pub(crate) fn session_opened(&self) -> u64 {
+        let mut g = self.inner.lock().unwrap();
+        g.sessions.opened += 1;
+        g.sessions.opened
+    }
+
+    /// A session closed for lagging; the device's count of them now.
+    pub(crate) fn session_lag_closed(&self) -> u64 {
+        let mut g = self.inner.lock().unwrap();
+        g.sessions.lag_closes += 1;
+        g.sessions.lag_closes
+    }
+
     pub fn new(info: DeviceInfo) -> Self {
         let mut objects = BTreeMap::new();
         let mut root = obj(CLASS_BLOCK, "root", None);
@@ -194,7 +225,7 @@ impl Ncp {
         objects.insert(DEVICE_MANAGER_OID, dm);
         objects.insert(CLASS_MANAGER_OID, obj(CLASS_CLASS_MANAGER, "ClassManager", Some(ROOT_OID)));
         let (changes, _) = broadcast::channel(1024);
-        Ncp { inner: Arc::new(Mutex::new(Inner { objects, next_oid: 4, health: None, device_state: None, edge: BTreeMap::new(), annotations: None, setters: BTreeMap::new() })), changes }
+        Ncp { inner: Arc::new(Mutex::new(Inner { objects, next_oid: 4, health: None, device_state: None, edge: BTreeMap::new(), annotations: None, setters: BTreeMap::new(), sessions: SessionStats::default() })), changes }
     }
 
     pub fn subscribe_changes(&self) -> broadcast::Receiver<Change> {

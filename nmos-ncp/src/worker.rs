@@ -11,9 +11,14 @@
 //! - the value's type (`NcBoolean`, the number types, `NcString`; `null` only where `isNullable`, an
 //!   array only where `isSequence`): else 417, also for a number that is not finite or not an
 //!   integer where one is wanted;
+//! - an integer type's own range (`NcInt8`..`NcUint64`), always: outside it, 417;
 //! - the number constraints, first found wins: the object's `runtimePropertyConstraints` (1p8) for
 //!   that property ([`Worker::set_constraints`]), the property descriptor's `constraints`, the
-//!   datatype's: outside `minimum`..`maximum`, 417 (`step` is a hint for controllers, not checked).
+//!   datatype's: outside `minimum`..`maximum`, or off the `step` grid (counted from `minimum`, else
+//!   from 0; to a millionth of a step), 417.
+//!
+//! A struct or an enum value (`MaStripSource`, `MaStripKind`, ...) is checked for null and sequence
+//! only: its fields and items reach the application unchecked, and the application validates them.
 //!
 //! The application then answers with its own status (`405` for a property the object does not
 //! offer, `423` locked, `404` gone, ...). A worker made without a set function refuses every Set
@@ -114,6 +119,11 @@ impl Ncp {
 
     /// A worker of `class_id` (a class the registry knows) under block `owner`, with its properties' first values
     /// (NcWorker.enabled true unless given). `set`: how a property Set applies (none: every Set refused, 405).
+    ///
+    /// The library checks a Set's booleans, strings and numbers (type, integer range, constraints: the module
+    /// docs) before `set` sees it. A struct or an enum value (`MaStripSource`, `MaStripKind`, any datatype that is
+    /// not a primitive) reaches `set` unchecked beyond null and sequence: `set` must validate its fields, or
+    /// its enum item, itself.
     pub fn add_worker(&self, owner: u64, class_id: &[i64], role: &str, user_label: Option<&str>, props: Vec<((i64, i64), Value)>, set: Option<PropertySetFn>) -> Result<Worker, String> {
         if registry().class(class_id).is_none() {
             return Err(format!("no class {class_id:?} in the registry"));
@@ -178,11 +188,19 @@ impl Ncp {
     }
 }
 
+/// A number constraint as found ([`number_constraints`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct NumberRange {
+    min: Option<f64>,
+    max: Option<f64>,
+    step: Option<f64>,
+}
+
 /// The number constraints of a property: the object's runtime ones, the descriptor's, the datatype's.
-fn number_constraints<'a>(desc: &'a Value, runtime: &'a Value, p: (i64, i64)) -> Option<(Option<f64>, Option<f64>)> {
-    let pick = |c: &Value| -> Option<(Option<f64>, Option<f64>)> {
-        let (min, max) = (c["minimum"].as_f64(), c["maximum"].as_f64());
-        (min.is_some() || max.is_some()).then_some((min, max))
+fn number_constraints(desc: &Value, runtime: &Value, p: (i64, i64)) -> Option<NumberRange> {
+    let pick = |c: &Value| -> Option<NumberRange> {
+        let r = NumberRange { min: c["minimum"].as_f64(), max: c["maximum"].as_f64(), step: c["step"].as_f64().filter(|s| *s > 0.0 && s.is_finite()) };
+        (r.min.is_some() || r.max.is_some() || r.step.is_some()).then_some(r)
     };
     if let Some(r) = runtime.as_array().and_then(|a| a.iter().find(|c| c["propertyId"]["level"] == p.0 && c["propertyId"]["index"] == p.1)) {
         if let Some(x) = pick(r) {
@@ -194,6 +212,22 @@ fn number_constraints<'a>(desc: &'a Value, runtime: &'a Value, p: (i64, i64)) ->
     }
     let t = desc["typeName"].as_str()?;
     pick(&registry().datatype_descriptor(t, false)?["constraints"])
+}
+
+/// An integer type's own range (MS-05-02 primitives), as f64 bounds: (min, max inclusive, max exclusive).
+fn integer_range(t: &str) -> Option<(f64, f64, bool)> {
+    Some(match t {
+        "NcInt8" => (i8::MIN as f64, i8::MAX as f64, false),
+        "NcUint8" => (0.0, u8::MAX as f64, false),
+        "NcInt16" => (i16::MIN as f64, i16::MAX as f64, false),
+        "NcUint16" => (0.0, u16::MAX as f64, false),
+        "NcInt32" => (i32::MIN as f64, i32::MAX as f64, false),
+        "NcUint32" => (0.0, u32::MAX as f64, false),
+        // 2^63 and 2^64 are exact in an f64, the type's max is one below: exclusive
+        "NcInt64" => (-9_223_372_036_854_775_808.0, 9_223_372_036_854_775_808.0, true),
+        "NcUint64" => (0.0, 18_446_744_073_709_551_616.0, true),
+        _ => return None,
+    })
 }
 
 /// A Set's value against the property's type, nullability, sequence and number constraints.
@@ -216,22 +250,41 @@ fn check_value(desc: &Value, runtime: &Value, p: (i64, i64), value: &Value) -> R
             "NcString" => {
                 v.as_str().ok_or("a string")?;
             }
-            "NcFloat32" | "NcFloat64" | "NcInt16" | "NcInt32" | "NcInt64" | "NcUint16" | "NcUint32" | "NcUint64" => {
+            "NcFloat32" | "NcFloat64" | "NcInt8" | "NcInt16" | "NcInt32" | "NcInt64" | "NcUint8" | "NcUint16" | "NcUint32" | "NcUint64" => {
                 let x = v.as_f64().filter(|x| x.is_finite()).ok_or("a finite number")?;
-                let integer = !t.starts_with("NcFloat");
-                if integer && x.fract() != 0.0 {
-                    return Err("an integer".into());
+                if let Some((lo, hi, hi_exclusive)) = integer_range(t) {
+                    if x.fract() != 0.0 {
+                        return Err("an integer".into());
+                    }
+                    if t.starts_with("NcUint") && x < 0.0 {
+                        return Err("not negative".into());
+                    }
+                    // a 64-bit integer as JSON has it exactly (an f64 rounds near the ends)
+                    let exact = match t {
+                        "NcInt64" => v.is_i64(),
+                        "NcUint64" => v.is_u64(),
+                        _ => false,
+                    };
+                    if !exact && (x < lo || x > hi || (hi_exclusive && x >= hi)) {
+                        return Err(format!("{x} outside {t}"));
+                    }
                 }
-                if t.starts_with("NcUint") && x < 0.0 {
-                    return Err("not negative".into());
+                if t == "NcFloat32" && x.abs() > f32::MAX as f64 {
+                    return Err(format!("{x} outside NcFloat32"));
                 }
-                if let Some((min, max)) = range {
-                    if min.is_some_and(|m| x < m) || max.is_some_and(|m| x > m) {
-                        return Err(format!("{x} outside {}..{}", min.map_or("".into(), |m| m.to_string()), max.map_or("".into(), |m| m.to_string())));
+                if let Some(r) = range {
+                    if r.min.is_some_and(|m| x < m) || r.max.is_some_and(|m| x > m) {
+                        return Err(format!("{x} outside {}..{}", r.min.map_or("".into(), |m| m.to_string()), r.max.map_or("".into(), |m| m.to_string())));
+                    }
+                    if let Some(step) = r.step {
+                        let n = (x - r.min.unwrap_or(0.0)) / step;
+                        if (n - n.round()).abs() > 1e-6 {
+                            return Err(format!("{x} not on the step {step}{}", r.min.map_or(String::new(), |m| format!(" from {m}"))));
+                        }
                     }
                 }
             }
-            // a struct or an enum: the application's to check
+            // a struct or an enum: the application's to check (add_worker)
             _ => {}
         }
     }
@@ -397,6 +450,50 @@ mod tests {
         // the class descriptor carries the default range
         let d = crate::classes::registry().property(STRIP, 3, 6).unwrap();
         assert_eq!((d["constraints"]["minimum"].as_f64(), d["constraints"]["maximum"].as_f64()), (Some(-128.0), Some(12.0)));
+    }
+
+    #[test]
+    fn a_number_is_checked_against_its_step_and_its_integer_type() {
+        let desc = |t: &str, c: Value| json!({ "typeName": t, "isNullable": false, "isSequence": false, "constraints": c });
+        let none = Value::Null;
+        let p = (3, 1);
+        // the step, from the minimum (else from 0), to a millionth of a step
+        let tenths = desc("NcFloat64", json!({ "minimum": -128.0, "maximum": 12.0, "step": 0.1 }));
+        for ok in [-12.3, -128.0, 12.0, 0.0, -0.1] {
+            assert!(check_value(&tenths, &none, p, &json!(ok)).is_ok(), "{ok}");
+        }
+        for bad in [-12.34, 0.05, 11.99] {
+            assert!(check_value(&tenths, &none, p, &json!(bad)).is_err(), "{bad}");
+        }
+        let halves = desc("NcFloat32", json!({ "minimum": null, "maximum": null, "step": 0.5 }));
+        assert!(check_value(&halves, &none, p, &json!(2.5)).is_ok());
+        assert!(check_value(&halves, &none, p, &json!(2.25)).is_err(), "a step alone is a constraint");
+        let from_one = desc("NcInt32", json!({ "minimum": 1, "maximum": null, "step": 2 }));
+        assert!(check_value(&from_one, &none, p, &json!(5)).is_ok());
+        assert!(check_value(&from_one, &none, p, &json!(4)).is_err());
+        // runtime constraints come first, their step too
+        let rt = json!([number_constraint(p, Some(0.0), Some(10.0), Some(1.0))]);
+        assert!(check_value(&tenths, &rt, p, &json!(0.5)).is_err());
+        assert!(check_value(&tenths, &rt, p, &json!(3.0)).is_ok());
+        // an integer type's own range when no constraint gives one
+        for (t, lo, hi) in [("NcInt8", -128.0, 127.0), ("NcUint8", 0.0, 255.0), ("NcInt16", -32768.0, 32767.0), ("NcUint16", 0.0, 65535.0), ("NcInt32", -2147483648.0, 2147483647.0), ("NcUint32", 0.0, 4294967295.0)] {
+            let d = desc(t, Value::Null);
+            assert!(check_value(&d, &none, p, &json!(lo)).is_ok(), "{t} {lo}");
+            assert!(check_value(&d, &none, p, &json!(hi)).is_ok(), "{t} {hi}");
+            assert!(check_value(&d, &none, p, &json!(lo - 1.0)).is_err(), "{t} below");
+            assert!(check_value(&d, &none, p, &json!(hi + 1.0)).is_err(), "{t} above");
+        }
+        assert!(check_value(&desc("NcInt64", Value::Null), &none, p, &json!(i64::MIN)).is_ok());
+        assert!(check_value(&desc("NcInt64", Value::Null), &none, p, &json!(9.3e18)).is_err());
+        assert!(check_value(&desc("NcUint64", Value::Null), &none, p, &json!(u64::MAX)).is_ok(), "exact as JSON has it");
+        assert!(check_value(&desc("NcInt64", Value::Null), &none, p, &json!(u64::MAX)).is_err());
+        assert!(check_value(&desc("NcUint64", Value::Null), &none, p, &json!(2.0e19)).is_err());
+        assert!(check_value(&desc("NcUint64", Value::Null), &none, p, &json!(1u64 << 60)).is_ok());
+        assert!(check_value(&desc("NcUint64", Value::Null), &none, p, &json!(-1)).is_err());
+        // a constraint inside the type narrows it; one wider than the type does not widen it
+        assert!(check_value(&desc("NcUint8", json!({ "minimum": 0, "maximum": 1000, "step": null })), &none, p, &json!(300)).is_err());
+        // a float is no integer
+        assert!(check_value(&desc("NcUint16", Value::Null), &none, p, &json!(1.5)).is_err());
     }
 
     #[tokio::test]

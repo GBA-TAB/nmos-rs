@@ -122,6 +122,7 @@ pub async fn handle_as(ncp: &Ncp, caller: &Caller, may_write: bool, text: &str, 
 async fn session(socket: WebSocket, ncp: Ncp, caller: Caller, may_write: bool) {
     let (mut tx, mut rx) = socket.split();
     let mut changes = ncp.subscribe_changes();
+    let id = ncp.session_opened();
     let mut subscriptions = BTreeSet::new();
     loop {
         tokio::select! {
@@ -144,7 +145,9 @@ async fn session(socket: WebSocket, ncp: Ncp, caller: Caller, may_write: bool) {
                     // the session lost notifications: its controller's copy is wrong from here on. Closed, so the
                     // controller reconnects and reads again (STRIPS-IS12 §4: meters must not leave a gain stale)
                     Err(RecvError::Lagged(n)) => {
-                        tracing::warn!(n, "IS-12 session fell behind the changes: closed, its controller reads again");
+                        let total = ncp.session_lag_closed();
+                        let principal = caller.principal.as_deref().unwrap_or("anonymous");
+                        tracing::warn!(session = id, %principal, n, lag_closes = total, "IS-12 session fell behind the changes: closed, its controller reads again");
                         let _ = tx.send(Message::Close(None)).await;
                         break;
                     }
@@ -258,6 +261,31 @@ mod tests {
         assert_eq!(ask(&mut anon, &get).await["value"], "renamed");
         let (mut q, _) = tokio_tungstenite::connect_async(format!("ws://{addr}{PATH}?access_token=r-secret")).await.unwrap();
         assert_eq!(ask(&mut q, &set).await["status"], 200);
+    }
+
+    #[tokio::test]
+    async fn a_session_that_falls_behind_is_closed_and_counted() {
+        use tokio_tungstenite::tungstenite::Message as T;
+        let ncp = device();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(axum::serve(listener, router(ncp.clone())).into_future());
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}{PATH}")).await.unwrap();
+        // answered: the session runs and follows the changes
+        ws.send(T::Text(json!({ "messageType": 3, "subscriptions": [] }).to_string())).await.unwrap();
+        assert_eq!(serde_json::from_str::<Value>(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap()["messageType"], 4);
+        assert_eq!(ncp.session_stats(), crate::device::SessionStats { opened: 1, lag_closes: 0 });
+        // more changes than the channel holds before the session runs again (this thread's runtime)
+        for i in 0..3000 {
+            ncp.set_object_user_label(crate::device::ROOT_OID, Some(&format!("l{i}")));
+        }
+        loop {
+            match ws.next().await {
+                Some(Ok(T::Close(_))) | None | Some(Err(_)) => break,
+                Some(Ok(_)) => continue,
+            }
+        }
+        assert_eq!(ncp.session_stats(), crate::device::SessionStats { opened: 1, lag_closes: 1 });
     }
 
     #[tokio::test]
