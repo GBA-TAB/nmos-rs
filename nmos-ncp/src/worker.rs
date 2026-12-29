@@ -127,6 +127,12 @@ impl Ncp {
         Ok(Worker { ncp: self.clone(), oid })
     }
 
+    /// A block's (or any object's) userLabel from the application's side, notified only on a change (a submixer
+    /// renamed: its block follows). False: no such object, or nothing changed.
+    pub fn set_object_user_label(&self, oid: u64, label: Option<&str>) -> bool {
+        self.set_user_label_internal(oid, label)
+    }
+
     /// The role path of an object from the root (without the root's own role).
     pub(crate) fn role_path(&self, oid: u64) -> Vec<String> {
         let g = self.inner.lock().unwrap();
@@ -332,8 +338,11 @@ mod tests {
         assert_eq!(ncp.role_path(w.oid), ["m0", "strips", "ch-3"]);
         let by_class = ncp.invoke(ROOT_OID, (2, 4), &json!({ "classId": STRIP, "recurse": true })).value.unwrap();
         assert_eq!(by_class.as_array().unwrap().len(), 1);
-        // a role is unique in its block, not in the device
         let m0 = ncp.find_member(ROOT_OID, "m0").unwrap();
+        assert!(ncp.set_object_user_label(m0, Some("Studio")));
+        assert!(!ncp.set_object_user_label(m0, Some("Studio")), "no change, no notification");
+        assert_eq!(ncp.invoke(m0, (1, 1), &json!({ "id": { "level": 1, "index": 6 } })).value, Some(json!("Studio")));
+        // a role is unique in its block, not in the device
         assert!(ncp.add_block(m0, "strips", None).is_err());
         assert!(ncp.add_block(ROOT_OID, "strips", None).is_ok());
         assert!(ncp.add_worker(w.oid, STRIP, "x", None, vec![], None).is_err(), "a worker is not a block");
