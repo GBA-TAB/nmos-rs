@@ -1,0 +1,33 @@
+{
+  "description": "One step of a wanted chain (SetChain): id keeps a step (with params, changes those fields), kind without id adds one; a step not named is removed",
+  "name": "MaChainStageWanted",
+  "type": 2,
+  "fields": [
+    {
+      "description": "A step that is there",
+      "name": "id",
+      "typeName": "NcUint32",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "A new step's kind (with an id: must be the step's)",
+      "name": "kind",
+      "typeName": "NcString",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The fields to set: a JSON object, at most 4 kB",
+      "name": "params",
+      "typeName": "NcString",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

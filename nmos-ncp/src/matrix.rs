@@ -119,7 +119,7 @@ impl MatrixObject {
         n.set_internal(self.oid, P_VERSION, json!(m.version));
         if let Some((points, removed)) = changed {
             let data = json!({ "version": m.version, "points": points, "removed": removed });
-            let _ = n.changes.send(Change { oid: self.oid, property: E_POINTS_CHANGED, value: data, event: E_POINTS_CHANGED });
+            let _ = n.changes.send(Change { oid: self.oid, property: E_POINTS_CHANGED, value: data, event: E_POINTS_CHANGED, sequence_item: None });
         }
     }
 

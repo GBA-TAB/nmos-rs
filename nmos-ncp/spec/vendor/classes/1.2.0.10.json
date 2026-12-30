@@ -1,0 +1,192 @@
+{
+  "description": "Mordor Audio: the processing chain of one strip (a channel or a master; a bus has none), its own object beside the strip (a bank of faders receives no chain data). Role <submixer>/chains/<the strip's role>. A command is checked whole and changes nothing when refused (ParameterError naming the step and the field, Conflict for an old revision, Locked, or BadOid when the strip is gone)",
+  "classId": [
+    1,
+    2,
+    0,
+    10
+  ],
+  "name": "MaStripChain",
+  "fixedRole": null,
+  "properties": [
+    {
+      "description": "The strip's role path within the submixer's block (strips/ch-3)",
+      "id": {
+        "level": 3,
+        "index": 1
+      },
+      "name": "strip",
+      "typeName": "NcString",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "Changes with every change of the chain, and at every start of the mixer",
+      "id": {
+        "level": 3,
+        "index": 2
+      },
+      "name": "revision",
+      "typeName": "NcString",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "The chain in processing order",
+      "id": {
+        "level": 3,
+        "index": 3
+      },
+      "name": "stages",
+      "typeName": "MaChainStage",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": true,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "The most steps a command may leave in the chain (the engine's own limit is 16)",
+      "id": {
+        "level": 3,
+        "index": 4
+      },
+      "name": "maxStages",
+      "typeName": "NcUint16",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "The step kinds a command may add",
+      "id": {
+        "level": 3,
+        "index": 5
+      },
+      "name": "kinds",
+      "typeName": "NcString",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": true,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "The sound models a command may choose, kind/model (dynamics/glue); empty: clean only",
+      "id": {
+        "level": 3,
+        "index": 6
+      },
+      "name": "models",
+      "typeName": "NcString",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": true,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "Dynamic EQ bands allowed over the whole chain",
+      "id": {
+        "level": 3,
+        "index": 7
+      },
+      "name": "maxDynamicBands",
+      "typeName": "NcUint16",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "Bands allowed per EQ step",
+      "id": {
+        "level": 3,
+        "index": 8
+      },
+      "name": "maxEqBands",
+      "typeName": "NcUint16",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    }
+  ],
+  "methods": [
+    {
+      "description": "The whole chain in one command (add, remove, reorder, paste, A/B, undo): the wanted steps in processing order",
+      "id": {
+        "level": 3,
+        "index": 1
+      },
+      "name": "SetChain",
+      "resultDatatype": "MaMethodResultChainRevision",
+      "parameters": [
+        {
+          "description": "The wanted steps, in processing order",
+          "name": "stages",
+          "typeName": "MaChainStageWanted",
+          "isNullable": false,
+          "isSequence": true,
+          "constraints": null
+        },
+        {
+          "description": "Refused (Conflict) when the chain is no longer at this revision; null: the last change wins",
+          "name": "revision",
+          "typeName": "NcString",
+          "isNullable": true,
+          "isSequence": false,
+          "constraints": null
+        }
+      ],
+      "isDeprecated": false
+    },
+    {
+      "description": "Changes the given fields of one step (a knob being turned)",
+      "id": {
+        "level": 3,
+        "index": 2
+      },
+      "name": "SetStage",
+      "resultDatatype": "MaMethodResultChainRevision",
+      "parameters": [
+        {
+          "description": "The step",
+          "name": "id",
+          "typeName": "NcUint32",
+          "isNullable": false,
+          "isSequence": false,
+          "constraints": null
+        },
+        {
+          "description": "The fields to set: a JSON object, at most 4 kB",
+          "name": "params",
+          "typeName": "NcString",
+          "isNullable": false,
+          "isSequence": false,
+          "constraints": null
+        },
+        {
+          "description": "Refused (Conflict) when the chain is no longer at this revision; null: the last change wins",
+          "name": "revision",
+          "typeName": "NcString",
+          "isNullable": true,
+          "isSequence": false,
+          "constraints": null
+        }
+      ],
+      "isDeprecated": false
+    }
+  ],
+  "events": []
+}

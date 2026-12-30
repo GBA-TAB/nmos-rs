@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Generates Mordor Audio's submixer classes: MaStrip (1.2.0.6), MaSubmixer (1.2.0.7), MaListenOutput (1.2.0.8),
-MaSubmixerMeters (1.2.0.9: the strips' meters, one object per submixer) and their datatypes (design: ~/DEV/staged/fc8x STRIPS-IS12.md and SUBMIXER-GENERIC.md, e4 2026-12-29; ids reserved
+MaSubmixerMeters (1.2.0.9: the strips' meters, one object per submixer), MaStripChain (1.2.0.10: a strip's processing
+chain, ifc's CHAIN-OBJECT-IS12.md, 2026-12-30) and their datatypes (design: ~/DEV/staged/fc8x STRIPS-IS12.md and SUBMIXER-GENERIC.md, e4 2026-12-29; ids reserved
 in mxl-orchestrator proposal-models). Run from this directory; the JSON files are what the class manager serves
 (spec_files.rs). A dB range is a property's `constraints` (NcParameterConstraintsNumber); a device may narrow it per
 object in runtimePropertyConstraints (1p8)."""
@@ -39,14 +40,27 @@ datatypes = [
         field("tag", "NcString", "The tag in that layer (Commentary, Music, ...)"),
     ]),
     struct("MaSubmixerSection", "A section a submixer offers, and which object or matrix provides it", [
-        field("name", "NcString", "inputs, strips, sends, masters, cue, monitor or meters"),
-        field("provider", "NcString", "strips (MaStrip objects in a block), matrix (an MaMatrix) or object (one worker: MaListenOutput, MaSubmixerMeters)"),
+        field("name", "NcString", "inputs, strips, sends, masters, cue, monitor, meters or chains"),
+        field("provider", "NcString", "strips (MaStrip objects in a block), chains (MaStripChain objects in a block), matrix (an MaMatrix) or object (one worker: MaListenOutput, MaSubmixerMeters)"),
         field("role", "NcString", "The provider's role path from the root, its roles joined with '/' (m0/strips, m0-sends)"),
     ]),
     struct("MaStripPeak", "One strip's meter in its submixer's MaSubmixerMeters", [
         field("role", "NcString", "The strip's role path within the submixer's block, its roles joined with '/' (strips/ch-3)"),
         field("peakDb", "NcInt16", "Post-fader peak of its loudest channel since the last report, whole dBFS (-128 = silence)"),
     ]),
+    struct("MaChainStage", "One step of a strip's processing chain, in processing order", [
+        field("id", "NcUint32", "The step's id: stable while the step exists, also when it moves; numbered again at every start of the mixer"),
+        field("kind", "NcString", "filter, eq, dynamics, phase, delay or autotune"),
+        field("params", "NcString", "Its settings: a JSON object, the fields of its kind and model (the mixer's PARAMETERS.md)"),
+    ]),
+    struct("MaChainStageWanted", "One step of a wanted chain (SetChain): id keeps a step (with params, changes those fields), kind without id adds one; a step not named is removed", [
+        field("id", "NcUint32", "A step that is there", nullable=True),
+        field("kind", "NcString", "A new step's kind (with an id: must be the step's)", nullable=True),
+        field("params", "NcString", "The fields to set: a JSON object, at most 4 kB", nullable=True),
+    ]),
+    struct("MaMethodResultChainRevision", "The chain's revision after the change", [
+        field("value", "NcString", "The new revision"),
+    ], parent="NcMethodResult"),
 ]
 
 GAIN = num(-128.0, 12.0, 0.1)
@@ -115,10 +129,40 @@ meters = {
     "events": [],
 }
 
-for cls in (strip, submixer, listen, meters):
+def param(name, type_name, desc, nullable=False, seq=False):
+    return {"description": desc, "name": name, "typeName": type_name, "isNullable": nullable, "isSequence": seq, "constraints": None}
+
+def method(level, index, name, result, desc, params):
+    return {"description": desc, "id": {"level": level, "index": index}, "name": name, "resultDatatype": result, "parameters": params, "isDeprecated": False}
+
+REVISION = param("revision", "NcString", "Refused (Conflict) when the chain is no longer at this revision; null: the last change wins", nullable=True)
+
+chain = {
+    "description": "Mordor Audio: the processing chain of one strip (a channel or a master; a bus has none), its own object beside the strip (a bank of faders receives no chain data). Role <submixer>/chains/<the strip's role>. A command is checked whole and changes nothing when refused (ParameterError naming the step and the field, Conflict for an old revision, Locked, or BadOid when the strip is gone)",
+    "classId": [1, 2, 0, 10], "name": "MaStripChain", "fixedRole": None,
+    "properties": [
+        prop(3, 1, "strip", "NcString", "The strip's role path within the submixer's block (strips/ch-3)"),
+        prop(3, 2, "revision", "NcString", "Changes with every change of the chain, and at every start of the mixer"),
+        prop(3, 3, "stages", "MaChainStage", "The chain in processing order", seq=True),
+        prop(3, 4, "maxStages", "NcUint16", "The most steps a command may leave in the chain (the engine's own limit is 16)"),
+        prop(3, 5, "kinds", "NcString", "The step kinds a command may add", seq=True),
+        prop(3, 6, "models", "NcString", "The sound models a command may choose, kind/model (dynamics/glue); empty: clean only", seq=True),
+        prop(3, 7, "maxDynamicBands", "NcUint16", "Dynamic EQ bands allowed over the whole chain"),
+        prop(3, 8, "maxEqBands", "NcUint16", "Bands allowed per EQ step"),
+    ],
+    "methods": [
+        method(3, 1, "SetChain", "MaMethodResultChainRevision", "The whole chain in one command (add, remove, reorder, paste, A/B, undo): the wanted steps in processing order", [
+            param("stages", "MaChainStageWanted", "The wanted steps, in processing order", seq=True), REVISION]),
+        method(3, 2, "SetStage", "MaMethodResultChainRevision", "Changes the given fields of one step (a knob being turned)", [
+            param("id", "NcUint32", "The step"), param("params", "NcString", "The fields to set: a JSON object, at most 4 kB"), REVISION]),
+    ],
+    "events": [],
+}
+
+for cls in (strip, submixer, listen, meters, chain):
     with open(f"classes/{'.'.join(map(str, cls['classId']))}.json", "w") as f:
         json.dump(cls, f, indent=2); f.write("\n")
 for d in datatypes:
     with open(f"datatypes/{d['name']}.json", "w") as f:
         json.dump(d, f, indent=2); f.write("\n")
-print(4, "classes,", len(datatypes), "datatypes")
+print(5, "classes,", len(datatypes), "datatypes")

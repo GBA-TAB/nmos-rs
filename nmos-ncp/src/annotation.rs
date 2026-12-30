@@ -155,7 +155,7 @@ impl Ncp {
         }
         drop(g);
         for (oid, label) in moved {
-            let _ = self.changes.send(Change { oid, property: (1, 6), value: label.map_or(Value::Null, |s| json!(s)), event: PROPERTY_CHANGED });
+            let _ = self.changes.send(Change { oid, property: (1, 6), value: label.map_or(Value::Null, |s| json!(s)), event: PROPERTY_CHANGED, sequence_item: None });
         }
     }
 }

@@ -4,7 +4,7 @@
   "type": 2,
   "fields": [
     {
-      "description": "inputs, strips, sends, masters, cue, monitor or meters",
+      "description": "inputs, strips, sends, masters, cue, monitor, meters or chains",
       "name": "name",
       "typeName": "NcString",
       "isNullable": false,
@@ -12,7 +12,7 @@
       "constraints": null
     },
     {
-      "description": "strips (MaStrip objects in a block), matrix (an MaMatrix) or object (one worker: MaListenOutput, MaSubmixerMeters)",
+      "description": "strips (MaStrip objects in a block), chains (MaStripChain objects in a block), matrix (an MaMatrix) or object (one worker: MaListenOutput, MaSubmixerMeters)",
       "name": "provider",
       "typeName": "NcString",
       "isNullable": false,

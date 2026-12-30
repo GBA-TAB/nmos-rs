@@ -1,0 +1,33 @@
+{
+  "description": "One step of a strip's processing chain, in processing order",
+  "name": "MaChainStage",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The step's id: stable while the step exists, also when it moves; numbered again at every start of the mixer",
+      "name": "id",
+      "typeName": "NcUint32",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "filter, eq, dynamics, phase, delay or autotune",
+      "name": "kind",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Its settings: a JSON object, the fields of its kind and model (the mixer's PARAMETERS.md)",
+      "name": "params",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

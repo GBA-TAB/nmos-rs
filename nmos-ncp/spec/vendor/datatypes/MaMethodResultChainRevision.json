@@ -1,0 +1,17 @@
+{
+  "description": "The chain's revision after the change",
+  "name": "MaMethodResultChainRevision",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The new revision",
+      "name": "value",
+      "typeName": "NcString",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": "NcMethodResult",
+  "constraints": null
+}

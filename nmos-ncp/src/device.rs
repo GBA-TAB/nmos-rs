@@ -80,6 +80,9 @@ pub struct Change {
     pub property: (i64, i64),
     pub value: Value,
     pub event: (i64, i64),
+    /// A `PropertyChanged` of one item of a sequence property (`SequenceItemChanged`, changeType 2): its
+    /// index, and `value` is that item ([`crate::Worker::publish_item`]). None: the whole value (ValueChanged).
+    pub sequence_item: Option<u64>,
 }
 
 pub const PROPERTY_CHANGED: (i64, i64) = (1, 1);
@@ -128,6 +131,8 @@ pub(crate) struct Inner {
     pub(crate) annotations: Option<crate::annotation::Annotations>,
     /// The workers of [`Ncp::add_worker`] (worker.rs), by oid: how a property Set applies (None: refused).
     pub(crate) setters: BTreeMap<u64, Option<crate::worker::PropertySetFn>>,
+    /// The workers' own methods (worker.rs, [`crate::Worker::set_method_fn`]), by oid.
+    pub(crate) methods: BTreeMap<u64, crate::worker::MethodFn>,
     /// The IS-12 sessions' counters (ws.rs, [`Ncp::session_stats`]).
     pub(crate) sessions: SessionStats,
 }
@@ -235,7 +240,7 @@ impl Ncp {
         objects.insert(DEVICE_MANAGER_OID, dm);
         objects.insert(CLASS_MANAGER_OID, obj(CLASS_CLASS_MANAGER, "ClassManager", Some(ROOT_OID)));
         let (changes, _) = broadcast::channel(1024);
-        Ncp { inner: Arc::new(Mutex::new(Inner { objects, next_oid: 4, health: None, device_state: None, edge: BTreeMap::new(), annotations: None, setters: BTreeMap::new(), sessions: SessionStats::default() })), changes }
+        Ncp { inner: Arc::new(Mutex::new(Inner { objects, next_oid: 4, health: None, device_state: None, edge: BTreeMap::new(), annotations: None, setters: BTreeMap::new(), methods: BTreeMap::new(), sessions: SessionStats::default() })), changes }
     }
 
     pub fn subscribe_changes(&self) -> broadcast::Receiver<Change> {
@@ -266,9 +271,11 @@ impl Ncp {
             b.members.retain(|m| *m != oid);
         }
         g.setters.remove(&oid);
+        g.methods.remove(&oid);
         let mut inside = o.members;
         while let Some(m) = inside.pop() {
             g.setters.remove(&m);
+            g.methods.remove(&m);
             g.edge.remove(&m);
             if let Some(x) = g.objects.remove(&m) {
                 inside.extend(x.members);
@@ -286,7 +293,7 @@ impl Ncp {
         if property == (1, 6) {
             self.shown(oid, &value);
         }
-        let _ = self.changes.send(Change { oid, property, value, event: PROPERTY_CHANGED });
+        let _ = self.changes.send(Change { oid, property, value, event: PROPERTY_CHANGED, sequence_item: None });
     }
 
     /// Records the userLabel an object was just notified with (annotation.rs: a store change notifies
@@ -326,7 +333,7 @@ impl Ncp {
         }
         o.props.insert(property, value.clone());
         drop(g);
-        let _ = self.changes.send(Change { oid, property, value, event: PROPERTY_CHANGED });
+        let _ = self.changes.send(Change { oid, property, value, event: PROPERTY_CHANGED, sequence_item: None });
         true
     }
 
@@ -352,6 +359,12 @@ impl Ncp {
         // a worker's property Set goes to the application (worker.rs)
         if method == (1, 2) {
             if let Some(r) = self.set_by_application(oid, args, caller).await {
+                return r;
+            }
+        }
+        // a worker's own methods (level 3 and up) go to the application (worker.rs)
+        if method.0 >= 3 {
+            if let Some(r) = self.call_application(oid, method, args, caller).await {
                 return r;
             }
         }

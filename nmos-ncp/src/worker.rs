@@ -23,6 +23,11 @@
 //! The application then answers with its own status (`405` for a property the object does not
 //! offer, `423` locked, `404` gone, ...). A worker made without a set function refuses every Set
 //! (405): its properties are the application's to publish.
+//!
+//! A worker's own methods (its class's, level 3 and up: `MaStripChain`'s `SetChain`, ...) go to the
+//! application's [`MethodFn`] once it has one ([`Worker::set_method_fn`]), with the arguments as
+//! they came: the application validates them and answers with its own status. Without one they
+//! answer 501. [`Worker::publish_item`] notifies one item of a sequence (`SequenceItemChanged`).
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -59,6 +64,29 @@ where
 }
 
 /// A worker in a device; cheap to clone. Removed with [`Worker::remove`] (or with its block).
+/// A call of one of a worker's own methods (level 3 and up: `SetChain`, ...), for the application's
+/// [`MethodFn`]: where, which method (its descriptor's `name`), and the arguments as they came. The library
+/// checks only that the class has the method; the arguments are the application's to validate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MethodCall {
+    pub oid: u64,
+    pub role_path: Vec<String>,
+    pub method: (i64, i64),
+    pub name: String,
+    pub args: Value,
+}
+
+pub type MethodFn = Arc<dyn Fn(MethodCall, Caller) -> Pin<Box<dyn Future<Output = MethodResult> + Send>> + Send + Sync>;
+
+/// Wraps an async closure as a [`MethodFn`].
+pub fn method_fn<F, Fut>(f: F) -> MethodFn
+where
+    F: Fn(MethodCall, Caller) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = MethodResult> + Send + 'static,
+{
+    Arc::new(move |c, who| Box::pin(f(c, who)))
+}
+
 #[derive(Clone)]
 pub struct Worker {
     ncp: Ncp,
@@ -161,6 +189,22 @@ impl Ncp {
 
     /// A Set (1m2) on an object with the application's set function: checked against the descriptor, then the
     /// application's. None: the object has none (the generic store applies).
+    /// A worker's own method, by its application ([`Worker::set_method_fn`]); None when the object has no
+    /// method function (the generic dispatch goes on). A method the class does not have: 501.
+    pub(crate) async fn call_application(&self, oid: u64, method: (i64, i64), args: &Value, caller: &Caller) -> Option<MethodResult> {
+        let (f, class_id) = {
+            let g = self.inner.lock().unwrap();
+            let o = g.objects.get(&oid)?;
+            (g.methods.get(&oid)?.clone(), o.class_id.clone())
+        };
+        let Some(desc) = registry().method(&class_id, method.0, method.1) else {
+            return Some(MethodResult::err(status::METHOD_NOT_IMPLEMENTED, format!("no method {}m{}", method.0, method.1)));
+        };
+        let name = desc["name"].as_str().unwrap_or("?").to_string();
+        let call = MethodCall { oid, role_path: self.role_path(oid), method, name, args: args.clone() };
+        Some(f(call, caller.clone()).await)
+    }
+
     pub(crate) async fn set_by_application(&self, oid: u64, args: &Value, caller: &Caller) -> Option<MethodResult> {
         let (set, class_id, runtime) = {
             let g = self.inner.lock().unwrap();
@@ -296,6 +340,34 @@ impl Worker {
     /// True when it changed.
     pub fn publish(&self, property: (i64, i64), value: Value) -> bool {
         self.ncp.set_internal(self.oid, property, value)
+    }
+
+    /// Publishes one item of a sequence property (`SequenceItemChanged`): stored at `index` and notified with
+    /// it, only when it changed. False when the property is no sequence, has no such index, or nothing changed.
+    pub fn publish_item(&self, property: (i64, i64), index: usize, value: Value) -> bool {
+        let n = &self.ncp;
+        let mut g = n.inner.lock().unwrap();
+        let Some(slot) = g.objects.get_mut(&self.oid).and_then(|o| o.props.get_mut(&property)).and_then(|v| v.as_array_mut()).and_then(|a| a.get_mut(index)) else {
+            return false;
+        };
+        if *slot == value {
+            return false;
+        }
+        *slot = value.clone();
+        drop(g);
+        let _ = n.changes.send(crate::device::Change { oid: self.oid, property, value, event: crate::device::PROPERTY_CHANGED, sequence_item: Some(index as u64) });
+        true
+    }
+
+    /// The worker's own methods (those of its class at level 3 and up) go to `f` from now on; without one they
+    /// answer 501 (MethodNotImplemented), as they always did.
+    pub fn set_method_fn(&self, f: MethodFn) -> bool {
+        let mut g = self.ncp.inner.lock().unwrap();
+        if !g.objects.contains_key(&self.oid) {
+            return false;
+        }
+        g.methods.insert(self.oid, f);
+        true
     }
 
     /// A property's value as last published.
@@ -542,7 +614,7 @@ mod tests {
     #[test]
     fn the_submixer_classes_name_only_known_types() {
         let r = crate::classes::registry();
-        for (id, name) in [(vec![1, 2, 0, 6], "MaStrip"), (vec![1, 2, 0, 7], "MaSubmixer"), (vec![1, 2, 0, 8], "MaListenOutput"), (vec![1, 2, 0, 9], "MaSubmixerMeters")] {
+        for (id, name) in [(vec![1, 2, 0, 6], "MaStrip"), (vec![1, 2, 0, 7], "MaSubmixer"), (vec![1, 2, 0, 8], "MaListenOutput"), (vec![1, 2, 0, 9], "MaSubmixerMeters"), (vec![1, 2, 0, 10], "MaStripChain")] {
             let d = r.class_descriptor(&id, true).unwrap();
             assert_eq!(d["name"], name);
             for p in d["properties"].as_array().unwrap() {
@@ -551,11 +623,74 @@ mod tests {
             }
             assert!(derives_from(&id, crate::device::CLASS_WORKER));
         }
-        for t in ["MaStripSource", "MaCategoryTag", "MaSubmixerSection", "MaStripPeak"] {
+        let chain = r.class_descriptor(&[1, 2, 0, 10], false).unwrap();
+        for m in chain["methods"].as_array().unwrap() {
+            assert!(r.datatype_descriptor(m["resultDatatype"].as_str().unwrap(), false).is_some(), "{}", m["name"]);
+            for p in m["parameters"].as_array().unwrap() {
+                assert!(r.datatype_descriptor(p["typeName"].as_str().unwrap(), false).is_some(), "{}.{}", m["name"], p["name"]);
+            }
+        }
+        for t in ["MaStripSource", "MaCategoryTag", "MaSubmixerSection", "MaStripPeak", "MaChainStage", "MaChainStageWanted", "MaMethodResultChainRevision"] {
             for f in r.datatype_descriptor(t, true).unwrap()["fields"].as_array().unwrap() {
                 assert!(r.datatype_descriptor(f["typeName"].as_str().unwrap(), false).is_some(), "{t}.{}", f["name"]);
             }
         }
         assert_eq!(r.datatype_descriptor("MaStripKind", false).unwrap()["items"][2]["name"], "Bus");
+    }
+
+    #[tokio::test]
+    async fn a_workers_own_method_goes_to_its_application_and_an_item_is_notified_alone() {
+        const CHAIN: &[i64] = &[1, 2, 0, 10];
+        let ncp = device();
+        let m0 = ncp.add_block(ROOT_OID, "m0", None).unwrap();
+        let chains = ncp.add_block(m0, "chains", None).unwrap();
+        let w = ncp.add_worker(chains, CHAIN, "ch-3", None, vec![((3, 3), json!([{ "id": 0 }, { "id": 1 }]))], None).unwrap();
+        let who = Caller::default();
+        // no method function yet: as before, not implemented
+        assert_eq!(ncp.invoke_async(w.oid, (3, 1), &who, &json!({})).await.status, status::METHOD_NOT_IMPLEMENTED);
+        let seen: Arc<Mutex<Vec<MethodCall>>> = Arc::default();
+        let s = seen.clone();
+        assert!(w.set_method_fn(method_fn(move |c: MethodCall, _who: Caller| {
+            let s = s.clone();
+            async move {
+                s.lock().unwrap().push(c);
+                MethodResult::ok(json!("r-2"))
+            }
+        })));
+        let args = json!({ "stages": [{ "id": 1, "kind": null, "params": null }], "revision": null });
+        let r = ncp.invoke_async(w.oid, (3, 1), &who, &args).await;
+        assert_eq!((r.status, r.value), (200, Some(json!("r-2"))));
+        let r = ncp.invoke_async(w.oid, (3, 2), &who, &json!({ "id": 1 })).await;
+        assert_eq!(r.status, 200);
+        {
+            let s = seen.lock().unwrap();
+            assert_eq!(s.len(), 2);
+            assert_eq!((s[0].name.as_str(), s[0].method, &s[0].role_path), ("SetChain", (3, 1), &vec!["m0".to_string(), "chains".into(), "ch-3".into()]));
+            assert_eq!(s[0].args, args, "the arguments as they came");
+            assert_eq!(s[1].name, "SetStage");
+        }
+        // a method the class does not have, and the inherited ones, never reach it
+        assert_eq!(ncp.invoke_async(w.oid, (3, 9), &who, &json!({})).await.status, status::METHOD_NOT_IMPLEMENTED);
+        assert_eq!(ncp.invoke_async(w.oid, (1, 1), &who, &json!({ "id": { "level": 3, "index": 3 } })).await.value, Some(json!([{ "id": 0 }, { "id": 1 }])));
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        assert!(!ncp.is_read_method(w.oid, (3, 1)), "SetChain writes (a writers policy refuses it to a reader)");
+        // one item: stored and notified with its index alone
+        let mut changes = ncp.subscribe_changes();
+        assert!(w.publish_item((3, 3), 1, json!({ "id": 1, "x": 2 })));
+        let c = changes.try_recv().unwrap();
+        assert_eq!((c.oid, c.property, c.sequence_item, c.value.clone()), (w.oid, (3, 3), Some(1), json!({ "id": 1, "x": 2 })));
+        assert_eq!(w.get((3, 3)), Some(json!([{ "id": 0 }, { "id": 1, "x": 2 }])));
+        assert!(!w.publish_item((3, 3), 1, json!({ "id": 1, "x": 2 })), "no change, no notification");
+        assert!(!w.publish_item((3, 3), 2, json!({})), "no such index");
+        assert!(!w.publish_item((3, 9), 0, json!({})), "no such property");
+        assert!(changes.try_recv().is_err());
+        // a whole value is still a ValueChanged
+        w.publish((3, 3), json!([]));
+        assert_eq!(changes.try_recv().unwrap().sequence_item, None);
+        // removed: its method function goes with it
+        let oid = w.oid;
+        ncp.remove_object(chains);
+        assert_eq!(ncp.invoke_async(oid, (3, 1), &who, &json!({})).await.status, status::BAD_OID);
+        assert!(ncp.inner.lock().unwrap().methods.is_empty());
     }
 }

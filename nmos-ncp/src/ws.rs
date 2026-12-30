@@ -181,9 +181,9 @@ async fn session(socket: WebSocket, ncp: Ncp, caller: Caller, may_write: bool) {
                 let data = if c.event == crate::device::PROPERTY_CHANGED {
                     json!({
                         "propertyId": { "level": c.property.0, "index": c.property.1 },
-                        "changeType": 0,
+                        "changeType": if c.sequence_item.is_some() { 2 } else { 0 },
                         "value": c.value,
-                        "sequenceItemIndex": null,
+                        "sequenceItemIndex": c.sequence_item,
                     })
                 } else {
                     c.value
