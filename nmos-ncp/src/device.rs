@@ -293,7 +293,7 @@ impl Ncp {
     /// Invokes a method for a session's caller, waiting for the application where it decides (a
     /// matrix's `SetPoints`).
     pub async fn invoke_async(&self, oid: u64, method: (i64, i64), caller: &crate::matrix::Caller, args: &Value) -> MethodResult {
-        if caller.is_read_only() && !self.is_read(oid, method) {
+        if caller.is_read_only() && !self.is_read_method(oid, method) {
             return MethodResult::err(status::UNAUTHORIZED, format!("method {}m{}: this session is read only", method.0, method.1));
         }
         if method == (3, 2) {
@@ -306,29 +306,6 @@ impl Ncp {
             }
         }
         self.invoke(oid, method, args)
-    }
-
-    /// Whether a method only reads, so a read-only session may call it: an allow-list, so a
-    /// method added later stays refused to such a session until it is listed here.
-    fn is_read(&self, oid: u64, method: (i64, i64)) -> bool {
-        let class_id = self.inner.lock().unwrap().objects.get(&oid).map(|o| o.class_id.clone());
-        let Some(class_id) = class_id else { return true }; // invoke answers BAD_OID
-        match method {
-            // NcObject Get, GetSequenceItem, GetSequenceLength
-            (1, 1) | (1, 3) | (1, 7) => true,
-            // NcBlock GetMemberDescriptors, FindMembersByPath, FindMembersByRole, FindMembersByClassId
-            (2, 1..=4) => derives_from(&class_id, CLASS_BLOCK),
-            // NcClassManager GetControlClass, GetDatatype
-            (3, 1) | (3, 2) if oid == CLASS_MANAGER_OID => true,
-            // a matrix's GetPoints, GetRows, GetColumns, GetMasters (3m2 is SetPoints)
-            (3, 1) | (3, 3) | (3, 4) | (3, 5) => derives_from(&class_id, CLASS_MATRIX),
-            // a monitor's counter getters; not ResetCountersAndMessages, nor an edge port's
-            // Lease, Release, SetPathLock, ReportPeer
-            (4, i) if derives_from(&class_id, CLASS_STATUS_MONITOR) => {
-                registry().method(&class_id, 4, i).and_then(|m| m["name"].as_str()).is_some_and(|n| n.starts_with("Get"))
-            }
-            _ => false,
-        }
     }
 
     /// Invokes a method (`oid`, `methodId`, `arguments`): the IS-12 command.

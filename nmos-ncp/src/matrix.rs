@@ -32,10 +32,10 @@ pub struct Caller {
 }
 
 impl Caller {
-    /// The principal of a read-only session: it may Get, find, read the class manager, a
-    /// matrix's points, rows and columns, and a monitor's counters, and subscribe; every write
-    /// (`Set`, a sequence's add/remove/set, `SetPoints`, `ResetCountersAndMessages`) is refused
-    /// (401) before the application sees it.
+    /// The principal of a read-only session: it may call the methods [`Ncp::is_read_method`]
+    /// names reads (`Get*`, `Find*`) and subscribe; every other method (`Set`, a sequence's
+    /// add/remove/set, `SetPoints`, `SetMasters`, `ResetCountersAndMessages`, an edge port's lease
+    /// methods, one without a descriptor) is refused (401) before the application sees it.
     pub const READ_ONLY: &'static str = "read-only";
 
     /// A read-only session's caller.
@@ -443,7 +443,10 @@ mod tests {
         assert_eq!(st(ncp.invoke_async(mx.oid, (1, 2), &ro, &relabel).await), status::UNAUTHORIZED);
         assert_eq!(st(ncp.invoke_async(mon.oid, (1, 2), &ro, &relabel).await), status::UNAUTHORIZED);
         assert_eq!(st(ncp.invoke_async(mon.oid, (4, 3), &ro, &json!({})).await), status::UNAUTHORIZED); // ResetCountersAndMessages
-        assert_eq!(st(ncp.invoke_async(mx.oid, (1, 4), &ro, &json!({})).await), status::UNAUTHORIZED);
+        for seq in [(1, 4), (1, 5), (1, 6)] {
+            assert_eq!(st(ncp.invoke_async(mx.oid, seq, &ro, &json!({})).await), status::UNAUTHORIZED);
+        }
+        assert_eq!(st(ncp.invoke_async(mx.oid, (3, 5), &ro, &json!({})).await), status::UNAUTHORIZED); // SetMasters
         assert_eq!(st(ncp.invoke_async(999, (1, 1), &ro, &label).await), status::BAD_OID);
         // another caller still writes
         assert_eq!(st(ncp.invoke_async(mx.oid, (3, 2), &Caller { principal: Some("admin".into()) }, &points).await), 200);
