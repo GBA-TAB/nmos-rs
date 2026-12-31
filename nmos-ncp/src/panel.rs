@@ -450,10 +450,8 @@ pub(crate) fn invoke(ncp: &Ncp, oid: u64, class_id: &[i64], index: i64, args: &V
                         Ok(p) => p,
                         Err(r) => return r,
                     };
-                    let clamp = |x: f64| x.clamp(scale.min_db, scale.max_db);
-                    let peak = if slot.peaks { Some(clamp(peak.unwrap_or(level))) } else { None };
                     levels.retain(|m| m.index != i as u32);
-                    levels.push(Meter { index: i as u32, level: clamp(level), peak });
+                    levels.push(clamp_meter(scale, slot.peaks, i as u32, level, peak));
                 }
                 PanelWrite::Levels { oid, role_path, levels }
             }
@@ -466,7 +464,7 @@ pub(crate) fn invoke(ncp: &Ncp, oid: u64, class_id: &[i64], index: i64, args: &V
         return r;
     }
     // the device took it: the model follows
-    let mut g = ncp.inner.lock().unwrap();
+    let g = ncp.inner.lock().unwrap();
     let law = g.panels.get(&oid).map(|s| s.law).unwrap_or(Law::Fraction);
     match request {
         PanelWrite::Positions { positions, .. } => {
@@ -489,32 +487,45 @@ pub(crate) fn invoke(ncp: &Ncp, oid: u64, class_id: &[i64], index: i64, args: &V
             ncp.set_internal(oid, P_FADERS, json!(strips));
         }
         PanelWrite::Levels { levels, .. } => {
-            let mut all = meters_of(&g, oid);
-            for m in levels {
-                if let Some(x) = all.get_mut(m.index as usize) {
-                    *x = m;
-                }
-            }
-            let Some(o) = g.objects.get_mut(&oid) else { return r };
-            let v = json!(all);
-            if o.props.get(&P_METERS) != Some(&v) {
-                o.props.insert(P_METERS, v);
-                if let Some(s) = g.panels.get_mut(&oid) {
-                    s.dirty = true;
-                }
-            }
-            // the sampled summary: no notification per write, at most one a second
-            let due = g.panels.get_mut(&oid).filter(|s| s.dirty && s.summary_at.elapsed() >= SUMMARY_EVERY).map(|s| {
-                s.dirty = false;
-                s.summary_at = Instant::now();
-            });
             drop(g);
-            if due.is_some() {
-                ncp.changed(oid, P_METERS);
-            }
+            store_levels(ncp, oid, levels);
         }
     }
     r
+}
+
+/// A level and peak as the meters show them: clamped to the scale, peak None where the device has none.
+fn clamp_meter(scale: MeterScale, peaks: bool, index: u32, level: f64, peak: Option<f64>) -> Meter {
+    let clamp = |x: f64| x.clamp(scale.min_db, scale.max_db);
+    Meter { index, level: clamp(level), peak: if peaks { Some(clamp(peak.unwrap_or(level))) } else { None } }
+}
+
+/// Stores levels (already clamped) under the sampled summary: no notification per call, at most one a second
+/// ([`SUMMARY_EVERY`]), the last one sent by [`Ncp::edge_tick`]; nothing when nothing changed.
+fn store_levels(ncp: &Ncp, oid: u64, levels: Vec<Meter>) {
+    let mut g = ncp.inner.lock().unwrap();
+    let mut all = meters_of(&g, oid);
+    for m in levels {
+        if let Some(x) = all.get_mut(m.index as usize) {
+            *x = m;
+        }
+    }
+    let Some(o) = g.objects.get_mut(&oid) else { return };
+    let v = json!(all);
+    if o.props.get(&P_METERS) != Some(&v) {
+        o.props.insert(P_METERS, v);
+        if let Some(s) = g.panels.get_mut(&oid) {
+            s.dirty = true;
+        }
+    }
+    let due = g.panels.get_mut(&oid).filter(|s| s.dirty && s.summary_at.elapsed() >= SUMMARY_EVERY).map(|s| {
+        s.dirty = false;
+        s.summary_at = Instant::now();
+    });
+    drop(g);
+    if due.is_some() {
+        ncp.changed(oid, P_METERS);
+    }
 }
 
 impl PanelFaders {
@@ -544,6 +555,28 @@ impl PanelFaders {
         self.ncp.set_internal(self.oid, P_FADERS, json!(strips));
         let data = json!({ "index": index, "position": position, "positionDb": db, "cause": cause as u8 });
         let _ = self.ncp.changes.send(Change { oid: self.oid, property: E_FADER_MOVED, value: data, event: E_FADER_MOVED });
+        Ok(())
+    }
+
+    /// The positions the motors now have (strip, fraction 0..1), e.g. after the device carried out a SetPositions:
+    /// `faders` with one `PropertyChanged` for the whole call, and no `FaderMoved` (the device's own report, not a
+    /// move). Nothing changed: nothing sent. Err (and nothing changes) for an unknown strip or a position outside 0..1.
+    pub fn shows(&self, positions: &[(u32, f64)]) -> Result<(), String> {
+        let strips = {
+            let g = self.ncp.inner.lock().unwrap();
+            let law = g.panels.get(&self.oid).map(|s| s.law).unwrap_or(Law::Fraction);
+            let mut strips = faders_of(&g, self.oid);
+            for &(i, p) in positions {
+                if !(0.0..=1.0).contains(&p) {
+                    return Err(format!("fader {i}: position {p} outside 0..1"));
+                }
+                let Some(f) = strips.get_mut(i as usize) else { return Err(format!("no fader {i}")) };
+                f.position = p;
+                f.position_db = law.position_db(p);
+            }
+            strips
+        };
+        self.ncp.set_internal(self.oid, P_FADERS, json!(strips));
         Ok(())
     }
 
@@ -586,6 +619,33 @@ impl PanelMeters {
     /// Every meter as shown (the clamped levels of the last writes).
     pub fn meters(&self) -> Vec<Meter> {
         meters_of(&self.ncp.inner.lock().unwrap(), self.oid)
+    }
+
+    /// The levels the device shows now (dBFS), clamped as SetLevels clamps them (peak None where the device has none),
+    /// under the same sampled summary: at most one `PropertyChanged` on `meters` a second, [`Ncp::edge_tick`] sends the
+    /// last one; nothing changed: nothing sent. Err (and nothing changes) for an unknown meter or a level that isn't a
+    /// number.
+    pub fn shows(&self, levels: &[Meter]) -> Result<(), String> {
+        let clamped = {
+            let g = self.ncp.inner.lock().unwrap();
+            let Some(slot) = g.panels.get(&self.oid) else { return Err("the panel object isn't ready".into()) };
+            let scale = slot.scale.expect("a meters slot has its scale");
+            let count = meters_of(&g, self.oid).len();
+            let mut out: Vec<Meter> = Vec::new();
+            for m in levels {
+                if m.index as usize >= count {
+                    return Err(format!("no meter {} (0..{count})", m.index));
+                }
+                if !m.level.is_finite() || m.peak.is_some_and(|p| !p.is_finite()) {
+                    return Err(format!("meter {}: level {} peak {:?}", m.index, m.level, m.peak));
+                }
+                out.retain(|x| x.index != m.index);
+                out.push(clamp_meter(scale, slot.peaks, m.index, m.level, m.peak));
+            }
+            out
+        };
+        store_levels(&self.ncp, self.oid, clamped);
+        Ok(())
     }
 
     /// The surface's own status.
@@ -878,6 +938,68 @@ mod tests {
         assert_eq!(set(json!([{ "index": 0, "level": -1.0 }])), 200);
         assert_eq!(ev.try_recv().unwrap().property, P_METERS);
         assert_eq!(set(json!([{ "index": 0, "level": -2.0 }])), 200);
+        assert!(ev.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_law_whose_floor_is_its_bottom() {
+        let l = Law::Db { min: -60.0, max: 12.0, floor: -60.0 };
+        assert!(l.check().is_ok());
+        assert_eq!(l.position_db(0.0), None, "the bottom stop is closed");
+        assert!((l.position_db(1e-9).unwrap() + 60.0).abs() < 1e-6, "just above it: -60");
+        assert_eq!(l.position_db(1.0), Some(12.0));
+        assert_eq!(l.position_of_db(-60.0), Some(0.0));
+        assert_eq!(l.position_of_db(12.0), Some(1.0));
+    }
+
+    #[test]
+    fn faders_shows_is_one_property_changed_and_no_fader_moved() {
+        let n = ncp();
+        let (_p, f, _m, _log) = panel(&n);
+        let mut ev = n.subscribe_changes();
+        f.shows(&[(0, 1.0), (3, 0.5), (15, 0.0)]).unwrap();
+        let c = ev.try_recv().unwrap();
+        assert_eq!((c.oid, c.property, c.event), (f.oid, P_FADERS, crate::device::PROPERTY_CHANGED));
+        assert_eq!((c.value[0]["positionDb"].clone(), c.value[3]["positionDb"].clone(), c.value[15]["positionDb"].clone()), (json!(12.0), json!(-30.0), Value::Null));
+        assert!(ev.try_recv().is_err(), "one notification, no FaderMoved");
+        // the same again: nothing
+        f.shows(&[(0, 1.0), (3, 0.5)]).unwrap();
+        assert!(ev.try_recv().is_err());
+        // a bad entry: an error, nothing changes (the good entry before it neither)
+        assert!(f.shows(&[(1, 0.7), (16, 0.5)]).is_err());
+        assert!(f.shows(&[(1, 0.7), (2, 1.5)]).is_err());
+        assert_eq!(f.faders()[1].position, 0.0);
+        assert!(ev.try_recv().is_err());
+    }
+
+    #[test]
+    fn meters_shows_clamp_under_the_summary_rate() {
+        let n = ncp();
+        let (_p, _f, m, _log) = panel(&n);
+        let mut ev = n.subscribe_changes();
+        let lv = |index, level| Meter { index, level, peak: None };
+        for i in 0..20 {
+            m.shows(&[lv(0, -10.0 - i as f64), lv(1, 6.0), lv(2, -90.0)]).unwrap();
+        }
+        assert!(ev.try_recv().is_err(), "no PropertyChanged within the second");
+        assert_eq!(m.meters()[..3], [lv(0, -29.0), lv(1, 0.0), lv(2, -60.0)]);
+        assert!(m.shows(&[lv(0, -5.0), lv(16, -6.0)]).is_err());
+        assert!(m.shows(&[lv(0, f64::NAN)]).is_err());
+        assert_eq!(m.meters()[0].level, -29.0, "nothing changed");
+        // a second on: the tick sends the one summary
+        n.inner.lock().unwrap().panels.get_mut(&m.oid).unwrap().summary_at = Instant::now() - SUMMARY_EVERY;
+        n.edge_tick();
+        let c = ev.try_recv().unwrap();
+        assert_eq!((c.oid, c.property), (m.oid, P_METERS));
+        n.edge_tick();
+        assert!(ev.try_recv().is_err());
+        // a second later, an unchanged call sends nothing, a changed one carries the summary itself
+        n.inner.lock().unwrap().panels.get_mut(&m.oid).unwrap().summary_at = Instant::now() - SUMMARY_EVERY;
+        m.shows(&[lv(0, -29.0)]).unwrap();
+        n.edge_tick();
+        assert!(ev.try_recv().is_err(), "no change: nothing");
+        m.shows(&[lv(0, -3.0)]).unwrap();
+        assert_eq!(ev.try_recv().unwrap().property, P_METERS);
         assert!(ev.try_recv().is_err());
     }
 
