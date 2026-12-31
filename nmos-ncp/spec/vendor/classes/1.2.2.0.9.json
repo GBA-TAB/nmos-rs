@@ -1,0 +1,186 @@
+{
+ "description": "A fader surface (Intercom/mxl-orchestrator PROPOSAL-2026-12-13-EDGE-FUNCTIONS §3.3, 33 2026-12-29, from the FC8X motor-fader board): beside MaPanelKeys, a member under the device's 'controls' block that an MaEdgePort of type ControlSurface names in its controlsRole. A status monitor, so the surface's link is its own overallStatus. position is always the device's normalised fraction 0..1 (0 = the bottom stop); positionDb is the same point in dB from the law. Writes take the port's lease token (§4): while the port is leased a write without the current token is refused naming the owner, while it is free writes are open, while it is Unknown (bridge start) writes are refused until the router re-asserts. A bank is leased only as a whole: the lease covers all strips, and faders carries all banks' strips (size x count), a write addresses a strip, never 'the visible bank'. Echo rule for the writer: after its own SetPositions on a strip it ignores that strip's FaderMoved with cause Motor or Unknown while the position is within one step of its target, for up to the motor travel time",
+ "classId": [
+  1,
+  2,
+  2,
+  0,
+  9
+ ],
+ "name": "MaPanelFaders",
+ "fixedRole": null,
+ "properties": [
+  {
+   "description": "Fraction (the device reports only a position; positionDb is null) or Db (rangeDb and floorDb give the dB scale)",
+   "id": {
+    "level": 4,
+    "index": 1
+   },
+   "name": "law",
+   "typeName": "MaPanelFaderLaw",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "The law's dB span over the travel, bottom stop (min) to top (max), e.g. -72..+12; null with law Fraction",
+   "id": {
+    "level": 4,
+    "index": 2
+   },
+   "name": "rangeDb",
+   "typeName": "MaPanelDbRange",
+   "isReadOnly": true,
+   "isNullable": true,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "The law's last scale mark (-36 on the FC8X as shipped, configurable): a position between the bottom stop and the floor's point reads floorDb, only the bottom stop reads null; null with law Fraction",
+   "id": {
+    "level": 4,
+    "index": 3
+   },
+   "name": "floorDb",
+   "typeName": "NcFloat64",
+   "isReadOnly": true,
+   "isNullable": true,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "True: the device also sends FaderMoved for its motor's moves and cannot tell them from a user's (cause Unknown). False: every FaderMoved is a user's (the FC8X)",
+   "id": {
+    "level": 4,
+    "index": 4
+   },
+   "name": "reportsMotorMoves",
+   "typeName": "NcBoolean",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "Every strip of every bank, by index",
+   "id": {
+    "level": 4,
+    "index": 5
+   },
+   "name": "faders",
+   "typeName": "MaPanelFader",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": true,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "The bank layout; null = one bank",
+   "id": {
+    "level": 4,
+    "index": 6
+   },
+   "name": "banks",
+   "typeName": "MaPanelFaderBanks",
+   "isReadOnly": true,
+   "isNullable": true,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  }
+ ],
+ "methods": [
+  {
+   "description": "Moves strips. Checked whole before anything moves: an unknown index, both or neither of position and positionDb, a position outside 0..1, or a positionDb on a Fraction law refuses the call (417)",
+   "id": {
+    "level": 4,
+    "index": 1
+   },
+   "name": "SetPositions",
+   "resultDatatype": "NcMethodResult",
+   "parameters": [
+    {
+     "description": "One entry per strip: its index and one of position (0..1) or positionDb (clamped to floorDb..rangeDb.max; refused on a Fraction law)",
+     "name": "positions",
+     "typeName": "MaPanelFaderSetPosition",
+     "isNullable": false,
+     "isSequence": true,
+     "constraints": null
+    },
+    {
+     "description": "The lease token of the edge port whose controlsRole covers this object (§4 lease scope): required while the port is leased, null or absent while it is free",
+     "name": "leaseToken",
+     "typeName": "NcString",
+     "isNullable": true,
+     "isSequence": false,
+     "constraints": null
+    }
+   ],
+   "isDeprecated": false
+  },
+  {
+   "description": "Switches a strip's motor; refused as not supported (501) where the strip's motorOn is null",
+   "id": {
+    "level": 4,
+    "index": 2
+   },
+   "name": "SetMotor",
+   "resultDatatype": "NcMethodResult",
+   "parameters": [
+    {
+     "description": "The strip",
+     "name": "index",
+     "typeName": "NcUint32",
+     "isNullable": false,
+     "isSequence": false,
+     "constraints": null
+    },
+    {
+     "description": "Motor on or off",
+     "name": "on",
+     "typeName": "NcBoolean",
+     "isNullable": false,
+     "isSequence": false,
+     "constraints": null
+    },
+    {
+     "description": "The lease token of the edge port whose controlsRole covers this object (§4 lease scope): required while the port is leased, null or absent while it is free",
+     "name": "leaseToken",
+     "typeName": "NcString",
+     "isNullable": true,
+     "isSequence": false,
+     "constraints": null
+    }
+   ],
+   "isDeprecated": false
+  }
+ ],
+ "events": [
+  {
+   "description": "A strip moved, at the device's own rate (FC8X 50-70 ms)",
+   "id": {
+    "level": 4,
+    "index": 1
+   },
+   "name": "FaderMoved",
+   "eventDatatype": "MaPanelFaderMovedEventData",
+   "isDeprecated": false
+  },
+  {
+   "description": "A strip was touched or let go; only from a device that reports touch",
+   "id": {
+    "level": 4,
+    "index": 2
+   },
+   "name": "Touched",
+   "eventDatatype": "MaPanelFaderTouchedEventData",
+   "isDeprecated": false
+  }
+ ]
+}

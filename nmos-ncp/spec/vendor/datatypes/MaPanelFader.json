@@ -1,0 +1,49 @@
+{
+  "description": "One strip of a fader surface",
+  "name": "MaPanelFader",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The strip, from 0 across all banks",
+      "name": "index",
+      "typeName": "NcUint32",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The device's normalised fraction 0..1, 0 = the bottom stop",
+      "name": "position",
+      "typeName": "NcFloat64",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The same point in dB from the law; null on a Fraction law and at the bottom stop (closed)",
+      "name": "positionDb",
+      "typeName": "NcFloat64",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "null = the motor cannot be switched",
+      "name": "motorOn",
+      "typeName": "NcBoolean",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "null = touch not reported",
+      "name": "touched",
+      "typeName": "NcBoolean",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

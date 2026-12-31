@@ -1,0 +1,41 @@
+{
+  "description": "A strip moved",
+  "name": "MaPanelFaderMovedEventData",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The strip",
+      "name": "index",
+      "typeName": "NcUint32",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Fraction 0..1",
+      "name": "position",
+      "typeName": "NcFloat64",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "dB from the law; null as in MaPanelFader",
+      "name": "positionDb",
+      "typeName": "NcFloat64",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "User, Motor or Unknown",
+      "name": "cause",
+      "typeName": "MaPanelFaderCause",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

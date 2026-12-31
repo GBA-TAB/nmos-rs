@@ -1,0 +1,18 @@
+{
+  "description": "How a fader surface reports its position",
+  "name": "MaPanelFaderLaw",
+  "type": 3,
+  "items": [
+    {
+      "description": "A normalised fraction 0..1 only",
+      "name": "Fraction",
+      "value": 0
+    },
+    {
+      "description": "A fraction with a dB law (rangeDb, floorDb)",
+      "name": "Db",
+      "value": 1
+    }
+  ],
+  "constraints": null
+}

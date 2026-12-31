@@ -1,0 +1,33 @@
+{
+  "description": "One meter's level in SetLevels",
+  "name": "MaPanelMeterSetLevel",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The meter",
+      "name": "index",
+      "typeName": "NcUint32",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "dBFS",
+      "name": "level",
+      "typeName": "NcFloat64",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "dBFS; null or absent: none",
+      "name": "peak",
+      "typeName": "NcFloat64",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

@@ -1,0 +1,33 @@
+{
+  "description": "One strip's target in SetPositions: exactly one of position and positionDb",
+  "name": "MaPanelFaderSetPosition",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The strip",
+      "name": "index",
+      "typeName": "NcUint32",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Fraction 0..1",
+      "name": "position",
+      "typeName": "NcFloat64",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "dB on the law (Db law only)",
+      "name": "positionDb",
+      "typeName": "NcFloat64",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

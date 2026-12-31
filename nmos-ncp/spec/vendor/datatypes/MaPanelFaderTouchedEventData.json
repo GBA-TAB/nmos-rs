@@ -1,0 +1,25 @@
+{
+  "description": "A strip was touched or let go",
+  "name": "MaPanelFaderTouchedEventData",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The strip",
+      "name": "index",
+      "typeName": "NcUint32",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Touched now",
+      "name": "touched",
+      "typeName": "NcBoolean",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}
