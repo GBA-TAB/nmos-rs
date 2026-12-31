@@ -416,8 +416,10 @@ impl EdgePort {
     }
 
     /// The controls this port's lease covers (4p17 controlsRole, EDGE-FUNCTIONS §3.2): a role path below the device's
-    /// `controls` block (`panel`, or `panel/faders`), its lease token then the write token of every object at or below
-    /// it ([`crate::panel`]); None: no controls. Refused when a segment isn't a slug, or when another port's
+    /// `controls` block (`panel`, or `panel/faders`), its lease token then the write token of the MaPanelFaders and
+    /// MaPanelMeters at or below it ([`crate::panel`]; a MaMatrix's `SetPoints` and plain Sets under it are not checked
+    /// yet, a follow-up); None: no controls. Until a port names a member, and again once the port is removed, the
+    /// member is open: call this before serving IS-12. Refused when a segment isn't a slug, or when another port's
     /// controlsRole is the same member, inside it, or around it (C-EDGE-9). The member need not exist yet.
     pub fn set_controls_role(&self, role: Option<&str>) -> Result<(), String> {
         if let Some(r) = role {

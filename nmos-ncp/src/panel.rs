@@ -9,7 +9,11 @@
 //! - Lease scope (§4): the port's lease token is the controls' write token. While the port is leased, a write without
 //!   the current token is refused (409) naming the owner; while it is free, writes are open (setup by hand); while it
 //!   is `Unknown` (bridge start) writes are refused until the router re-asserts (C-EDGE-4 extended to the controls). A
-//!   member no port names is open. A bank is leased only as a whole: the lease covers the whole member, all banks.
+//!   member no port names is open: so is a member under a port not yet named (create the port and call
+//!   [`crate::EdgePort::set_controls_role`] before serving IS-12), and again once that port is removed. An object added
+//!   outside the `controls` tree is never lease-checked. A bank is leased only as a whole: the lease covers the whole
+//!   member, all banks. The check covers MaPanelFaders and MaPanelMeters only for now: a MaMatrix's `SetPoints` and a
+//!   plain property Set (1m2) under a controlsRole are not checked yet (a follow-up, proposal §4).
 //! - Writes (`SetPositions`, `SetMotor`, `SetLevels`) are checked whole, then go to the application's
 //!   [`PanelWriteFn`] (resolved: fractions for the faders, clamped dBFS for the meters). Only once it says ok does the
 //!   model change: the faders' targets with a `PropertyChanged` on `faders` (a device that does not report its motor's
@@ -170,8 +174,10 @@ pub enum PanelWrite {
 }
 
 /// The application's answer to a write: `MethodResult::ok_empty()` when the device takes it (the model then follows),
-/// else an error status. Called on the IS-12 session's task without the device's lock: hand the write on (a channel,
-/// a socket write) and return; don't block.
+/// else an error status. Called inline on the IS-12 session's task, without the device's lock and WITHOUT a timeout:
+/// a blocking call stalls that session, and on a `current_thread` runtime every IS-12 session of the app. Hand the
+/// write off bounded and return at once: a `try_send` to a bounded channel that a driver task drains, and a refusal
+/// (e.g. `MethodResult::err(status::DEVICE_ERROR, "busy")`) when the channel is full.
 pub type PanelWriteFn = Arc<dyn Fn(&PanelWrite) -> MethodResult + Send + Sync>;
 
 /// A [`PanelWriteFn`] from a closure.
@@ -463,35 +469,53 @@ pub(crate) fn invoke(ncp: &Ncp, oid: u64, class_id: &[i64], index: i64, args: &V
     if r.status != status::OK {
         return r;
     }
-    // the device took it: the model follows
-    let g = ncp.inner.lock().unwrap();
-    let law = g.panels.get(&oid).map(|s| s.law).unwrap_or(Law::Fraction);
+    // the device took it: the model follows (each a single read-modify-write)
     match request {
         PanelWrite::Positions { positions, .. } => {
-            let mut strips = faders_of(&g, oid);
-            for (i, p) in positions {
-                if let Some(f) = strips.get_mut(i as usize) {
-                    f.position = p;
-                    f.position_db = law.position_db(p);
+            let _ = update_faders(ncp, oid, |law, strips| {
+                for (i, p) in positions {
+                    if let Some(f) = strips.get_mut(i as usize) {
+                        f.position = p;
+                        f.position_db = law.position_db(p);
+                    }
                 }
-            }
-            drop(g);
-            ncp.set_internal(oid, P_FADERS, json!(strips));
+                Ok(None)
+            });
         }
         PanelWrite::Motor { index, on, .. } => {
-            let mut strips = faders_of(&g, oid);
-            if let Some(f) = strips.get_mut(index as usize) {
-                f.motor_on = Some(on);
-            }
-            drop(g);
-            ncp.set_internal(oid, P_FADERS, json!(strips));
+            let _ = update_faders(ncp, oid, |_, strips| {
+                if let Some(f) = strips.get_mut(index as usize) {
+                    f.motor_on = Some(on);
+                }
+                Ok(None)
+            });
         }
-        PanelWrite::Levels { levels, .. } => {
-            drop(g);
-            store_levels(ncp, oid, levels);
-        }
+        PanelWrite::Levels { levels, .. } => store_levels(ncp, oid, levels),
     }
     r
+}
+
+type FaderEvent = Option<((i64, i64), Value)>;
+
+/// One read-modify-write of a faders object's `faders` under a single hold of the device's lock: `f` changes the
+/// strips (Err: nothing changes) and may return an event (id, data). A change is stored and its `PropertyChanged`
+/// sent, then the event, all inside the hold (a broadcast send does not block), so concurrent updates (the driver's
+/// `moved`, a session's `SetPositions`) neither revert each other's strips nor reorder their notifications.
+fn update_faders(ncp: &Ncp, oid: u64, f: impl FnOnce(Law, &mut Vec<Fader>) -> Result<FaderEvent, String>) -> Result<(), String> {
+    let mut g = ncp.inner.lock().unwrap();
+    let law = g.panels.get(&oid).map(|s| s.law).unwrap_or(Law::Fraction);
+    let mut strips = faders_of(&g, oid);
+    let event = f(law, &mut strips)?;
+    let Some(o) = g.objects.get_mut(&oid) else { return Err(format!("no object {oid}")) };
+    let v = json!(strips);
+    if o.props.get(&P_FADERS) != Some(&v) {
+        o.props.insert(P_FADERS, v.clone());
+        let _ = ncp.changes.send(Change { oid, property: P_FADERS, value: v, event: crate::device::PROPERTY_CHANGED });
+    }
+    if let Some((id, data)) = event {
+        let _ = ncp.changes.send(Change { oid, property: id, value: data, event: id });
+    }
+    Ok(())
 }
 
 /// A level and peak as the meters show them: clamped to the scale, peak None where the device has none.
@@ -542,30 +566,20 @@ impl PanelFaders {
             return Err(format!("fader {index}: position {position}"));
         }
         let position = position.clamp(0.0, 1.0);
-        let (strips, db) = {
-            let g = self.ncp.inner.lock().unwrap();
-            let law = g.panels.get(&self.oid).map(|s| s.law).unwrap_or(Law::Fraction);
-            let mut strips = faders_of(&g, self.oid);
+        update_faders(&self.ncp, self.oid, |law, strips| {
             let Some(f) = strips.get_mut(index as usize) else { return Err(format!("no fader {index}")) };
             f.position = position;
             f.position_db = law.position_db(position);
-            let db = f.position_db;
-            (strips, db)
-        };
-        self.ncp.set_internal(self.oid, P_FADERS, json!(strips));
-        let data = json!({ "index": index, "position": position, "positionDb": db, "cause": cause as u8 });
-        let _ = self.ncp.changes.send(Change { oid: self.oid, property: E_FADER_MOVED, value: data, event: E_FADER_MOVED });
-        Ok(())
+            let data = json!({ "index": index, "position": position, "positionDb": f.position_db, "cause": cause as u8 });
+            Ok(Some((E_FADER_MOVED, data)))
+        })
     }
 
     /// The positions the motors now have (strip, fraction 0..1), e.g. after the device carried out a SetPositions:
     /// `faders` with one `PropertyChanged` for the whole call, and no `FaderMoved` (the device's own report, not a
     /// move). Nothing changed: nothing sent. Err (and nothing changes) for an unknown strip or a position outside 0..1.
     pub fn shows(&self, positions: &[(u32, f64)]) -> Result<(), String> {
-        let strips = {
-            let g = self.ncp.inner.lock().unwrap();
-            let law = g.panels.get(&self.oid).map(|s| s.law).unwrap_or(Law::Fraction);
-            let mut strips = faders_of(&g, self.oid);
+        update_faders(&self.ncp, self.oid, |law, strips| {
             for &(i, p) in positions {
                 if !(0.0..=1.0).contains(&p) {
                     return Err(format!("fader {i}: position {p} outside 0..1"));
@@ -574,29 +588,21 @@ impl PanelFaders {
                 f.position = p;
                 f.position_db = law.position_db(p);
             }
-            strips
-        };
-        self.ncp.set_internal(self.oid, P_FADERS, json!(strips));
-        Ok(())
+            Ok(None)
+        })
     }
 
     /// The device reports a touch or a release: the strip's `touched` with a `PropertyChanged`, and a `Touched`
     /// event. Err for an unknown strip or on a surface that doesn't report touch (touched null).
     pub fn touched(&self, index: u32, touched: bool) -> Result<(), String> {
-        let strips = {
-            let g = self.ncp.inner.lock().unwrap();
-            let mut strips = faders_of(&g, self.oid);
+        update_faders(&self.ncp, self.oid, |_, strips| {
             let Some(f) = strips.get_mut(index as usize) else { return Err(format!("no fader {index}")) };
             if f.touched.is_none() {
                 return Err(format!("fader {index}: the surface doesn't report touch"));
             }
             f.touched = Some(touched);
-            strips
-        };
-        self.ncp.set_internal(self.oid, P_FADERS, json!(strips));
-        let data = json!({ "index": index, "touched": touched });
-        let _ = self.ncp.changes.send(Change { oid: self.oid, property: E_TOUCHED, value: data, event: E_TOUCHED });
-        Ok(())
+            Ok(Some((E_TOUCHED, json!({ "index": index, "touched": touched }))))
+        })
     }
 
     /// The bank layout as the device reports it now (`current` when it says which bank shows).
@@ -939,6 +945,90 @@ mod tests {
         assert_eq!(ev.try_recv().unwrap().property, P_METERS);
         assert_eq!(set(json!([{ "index": 0, "level": -2.0 }])), 200);
         assert!(ev.try_recv().is_err());
+    }
+
+    #[test]
+    fn concurrent_updates_on_different_strips_both_survive() {
+        let n = ncp();
+        let (p, f, _m, _log) = panel(&n);
+        n.invoke(p.oid, (4, 2), &json!({ "token": null }));
+        const N: usize = 2000;
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for i in 0..N {
+                    let x = if i + 1 == N { 0.25 } else { (i % 100) as f64 / 100.0 };
+                    f.moved(1, x, Cause::User).unwrap();
+                }
+            });
+            s.spawn(|| {
+                for i in 0..N {
+                    let x = if i + 1 == N { 0.75 } else { (i % 100) as f64 / 100.0 };
+                    assert_eq!(n.invoke(f.oid, (4, 1), &json!({ "positions": [{ "index": 2, "position": x }] })).status, 200);
+                }
+            });
+            s.spawn(|| {
+                for i in 0..N {
+                    let x = if i + 1 == N { 0.5 } else { (i % 100) as f64 / 100.0 };
+                    f.shows(&[(3, x)]).unwrap();
+                }
+            });
+        });
+        let strips = f.faders();
+        assert_eq!((strips[1].position, strips[2].position, strips[3].position), (0.25, 0.75, 0.5));
+    }
+
+    #[test]
+    fn set_motor_and_set_levels_are_refused_while_leased() {
+        let n = ncp();
+        let block = n.add_block(n.controls_block(), "panel", None).unwrap();
+        let (w, log) = recorder();
+        let info = FadersInfo { motor_switchable: true, ..fc8x_faders() };
+        let f = n.add_panel_faders(block, "faders", None, &info, w.clone()).unwrap();
+        let mi = MetersInfo { count: 2, scale: MeterScale { min_db: -60.0, max_db: 0.0, rate_hz: 10.0 }, peaks: false };
+        let m = n.add_panel_meters(block, "meters", None, &mi, w).unwrap();
+        let p = n.add_edge_port("fc8x-1", &surface_port(), false).unwrap();
+        p.set_controls_role(Some("panel")).unwrap();
+        n.invoke(p.oid, (4, 2), &json!({ "token": null }));
+        let t = n.invoke(p.oid, (4, 1), &json!({ "owner": "intercom/fc8x-1", "token": null })).value.unwrap();
+        for bad in [Value::Null, json!("nope")] {
+            let r = n.invoke(f.oid, (4, 2), &json!({ "index": 0, "on": false, "leaseToken": bad })).to_json();
+            assert_eq!(r["status"], 409);
+            assert!(r["errorMessage"].as_str().unwrap().contains("intercom/fc8x-1"), "{r}");
+            let r = n.invoke(m.oid, (4, 1), &json!({ "levels": [{ "index": 0, "level": -6.0 }], "leaseToken": bad })).to_json();
+            assert_eq!(r["status"], 409);
+            assert!(r["errorMessage"].as_str().unwrap().contains("intercom/fc8x-1"), "{r}");
+        }
+        assert!(log.lock().unwrap().is_empty());
+        assert_eq!(n.invoke(f.oid, (4, 2), &json!({ "index": 0, "on": false, "leaseToken": t })).status, 200);
+        assert_eq!(n.invoke(m.oid, (4, 1), &json!({ "levels": [{ "index": 0, "level": -6.0 }], "leaseToken": t })).status, 200);
+        assert_eq!(log.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_controls_role_covers_its_subtree_only() {
+        let n = ncp();
+        let block = n.add_block(n.controls_block(), "panel", None).unwrap();
+        let (w, _) = recorder();
+        let f = n.add_panel_faders(block, "faders", None, &fc8x_faders(), w.clone()).unwrap();
+        let mi = MetersInfo { count: 2, scale: MeterScale { min_db: -60.0, max_db: 0.0, rate_hz: 10.0 }, peaks: false };
+        let m = n.add_panel_meters(block, "meters", None, &mi, w.clone()).unwrap();
+        let fb = n.add_panel_faders(block, "fader", None, &fc8x_faders(), w).unwrap();
+        let p = n.add_edge_port("fc8x-1", &surface_port(), false).unwrap();
+        // nested: "panel/faders" guards faders, not its sibling meters
+        p.set_controls_role(Some("panel/faders")).unwrap();
+        n.invoke(p.oid, (4, 2), &json!({ "token": null }));
+        n.invoke(p.oid, (4, 1), &json!({ "owner": "intercom/fc8x-1", "token": null }));
+        let pos = json!({ "positions": [{ "index": 0, "position": 0.5 }] });
+        assert_eq!(n.invoke(f.oid, (4, 1), &pos).status, 409);
+        assert_eq!(n.invoke(m.oid, (4, 1), &json!({ "levels": [{ "index": 0, "level": -6.0 }] })).status, 200);
+        // "panel/fader" covers fader, not faders (whole segments, no string prefix)
+        p.set_controls_role(Some("panel/fader")).unwrap();
+        assert_eq!(n.invoke(fb.oid, (4, 1), &pos).status, 409);
+        assert_eq!(n.invoke(f.oid, (4, 1), &pos).status, 200);
+        // "panel" covers both members
+        p.set_controls_role(Some("panel")).unwrap();
+        assert_eq!(n.invoke(f.oid, (4, 1), &pos).status, 409);
+        assert_eq!(n.invoke(m.oid, (4, 1), &json!({ "levels": [{ "index": 0, "level": -6.0 }] })).status, 409);
     }
 
     #[test]
