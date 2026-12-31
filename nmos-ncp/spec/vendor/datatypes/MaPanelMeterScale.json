@@ -1,0 +1,33 @@
+{
+  "description": "What a meter surface can show",
+  "name": "MaPanelMeterScale",
+  "type": 2,
+  "fields": [
+    {
+      "description": "Bottom of the scale, dBFS",
+      "name": "minDb",
+      "typeName": "NcFloat64",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Top of the scale, dBFS",
+      "name": "maxDb",
+      "typeName": "NcFloat64",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The update rate the device is driven at",
+      "name": "rateHz",
+      "typeName": "NcFloat64",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

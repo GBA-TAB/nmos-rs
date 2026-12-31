@@ -1,0 +1,25 @@
+{
+  "description": "A dB span",
+  "name": "MaPanelDbRange",
+  "type": 2,
+  "fields": [
+    {
+      "description": "Bottom, dB",
+      "name": "min",
+      "typeName": "NcFloat64",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Top, dB",
+      "name": "max",
+      "typeName": "NcFloat64",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

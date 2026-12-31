@@ -89,7 +89,7 @@ impl Ncp {
 
     /// Adds an object to block `owner`, its role unique there; notifies the block's members.
     /// `setter`: a worker's set function (Some(None): a worker without one), set under the same lock.
-    fn add_member(&self, owner: u64, o: Object, setter: Option<Option<PropertySetFn>>) -> Result<u64, String> {
+    pub(crate) fn add_member(&self, owner: u64, o: Object, setter: Option<Option<PropertySetFn>>) -> Result<u64, String> {
         let mut g = self.inner.lock().unwrap();
         let Some(block) = g.objects.get(&owner) else { return Err(format!("no block {owner}")) };
         if !derives_from(&block.class_id, CLASS_BLOCK) {

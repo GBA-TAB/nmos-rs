@@ -178,6 +178,14 @@ pub enum PortType {
     Dante = 5,
     RavStream = 6,
     Other = 7,
+    /// A USB / host sound card on a thin host.
+    UsbAudio = 8,
+    /// Keys, encoders, faders, screens without audio; its controls are the member [`EdgePort::set_controls_role`] names.
+    ControlSurface = 9,
+    /// A video output fed from a plant video flow.
+    DisplayOut = 10,
+    /// A virtual port: one slot of a gateway's leg pool.
+    GatewayLeg = 11,
 }
 
 /// `MaEdgePortDirection`.
@@ -212,7 +220,8 @@ pub struct EdgePort {
 }
 
 impl Ncp {
-    /// Locks again every leased path unlocked for [`RELOCK_AFTER`] (call it every second or so).
+    /// Locks again every leased path unlocked for [`RELOCK_AFTER`], and sends the panel meters' sampled summaries
+    /// ([`crate::panel::SUMMARY_EVERY`]) (call it every second or so).
     pub fn edge_tick(&self) {
         let due: Vec<u64> = {
             let mut g = self.inner.lock().unwrap();
@@ -234,6 +243,7 @@ impl Ncp {
             tracing::info!(oid, "edge port: path locked again (no new lock within the re-lock time)");
             self.changed(oid, (4, 9));
         }
+        self.panel_tick();
     }
 
     /// The `ports` block under the root, added on first use.
@@ -304,6 +314,7 @@ impl Ncp {
         props.insert((4, 13), json!([])); // receiverIds
         props.insert((4, 14), json!([])); // senderIds
         props.insert((4, 15), json!([])); // ownedOutputs
+        props.insert((4, 17), Value::Null); // controlsRole
         let o = Object {
             class_id: CLASS_EDGE_PORT.to_vec(),
             role: role.into(),
@@ -402,6 +413,33 @@ impl EdgePort {
     pub fn set_status(&self, status: Status, message: Option<&str>) {
         self.ncp.set_internal(self.oid, (3, 1), json!(status as u8));
         self.ncp.set_internal(self.oid, (3, 2), json!(message));
+    }
+
+    /// The controls this port's lease covers (4p17 controlsRole, EDGE-FUNCTIONS §3.2): a role path below the device's
+    /// `controls` block (`panel`, or `panel/faders`), its lease token then the write token of every object at or below
+    /// it ([`crate::panel`]); None: no controls. Refused when a segment isn't a slug, or when another port's
+    /// controlsRole is the same member, inside it, or around it (C-EDGE-9). The member need not exist yet.
+    pub fn set_controls_role(&self, role: Option<&str>) -> Result<(), String> {
+        if let Some(r) = role {
+            if !r.split('/').all(is_slug) {
+                return Err(format!("controlsRole '{r}' isn't a role path of slugs"));
+            }
+            let g = self.ncp.inner.lock().unwrap();
+            let mine: Vec<&str> = r.split('/').collect();
+            for (oid, o) in &g.objects {
+                if *oid == self.oid || !crate::classes::derives_from(&o.class_id, CLASS_EDGE_PORT) {
+                    continue;
+                }
+                let Some(theirs) = o.props.get(&(4, 17)).and_then(Value::as_str) else { continue };
+                let theirs: Vec<&str> = theirs.split('/').collect();
+                let n = mine.len().min(theirs.len());
+                if mine[..n] == theirs[..n] {
+                    return Err(format!("controlsRole '{r}' overlaps edge port '{}''s '{}'", o.role, theirs.join("/")));
+                }
+            }
+        }
+        self.ncp.set_internal(self.oid, (4, 17), json!(role));
+        Ok(())
     }
 
     /// (state, owner, lockedPath) as the lease methods left them.
@@ -631,6 +669,32 @@ mod tests {
         n.invoke(p.oid, (4, 2), &json!({ "token": t }));
         n.edge_tick();
         assert_eq!(p.lease(), (STATE_FREE, None, false));
+    }
+
+    #[test]
+    fn the_new_port_types_and_controls_role() {
+        let n = ncp();
+        let cm = crate::device::CLASS_MANAGER_OID;
+        let t = n.invoke(cm, (3, 2), &json!({ "name": "MaEdgePortType", "includeInherited": false })).value.unwrap();
+        let items: Vec<(u64, &str)> = t["items"].as_array().unwrap().iter().map(|i| (i["value"].as_u64().unwrap(), i["name"].as_str().unwrap())).collect();
+        assert_eq!(items[7..], [(7, "Other"), (8, "UsbAudio"), (9, "ControlSurface"), (10, "DisplayOut"), (11, "GatewayLeg")]);
+        for (pt, v) in [(PortType::UsbAudio, 8), (PortType::ControlSurface, 9), (PortType::DisplayOut, 10), (PortType::GatewayLeg, 11)] {
+            assert_eq!(pt as u8, v);
+        }
+        let c = n.invoke(cm, (3, 1), &json!({ "classId": [1, 2, 2, 0, 5], "includeInherited": false })).value.unwrap();
+        let cr = c["properties"].as_array().unwrap().iter().find(|p| p["name"] == "controlsRole").unwrap().clone();
+        assert_eq!((cr["id"].clone(), cr["typeName"].clone(), cr["isNullable"].clone(), cr["isReadOnly"].clone()), (json!({ "level": 4, "index": 17 }), json!("NcString"), json!(true), json!(true)));
+        let info = EdgePortInfo { port_type: PortType::ControlSurface, direction: Direction::Both, channels_in: 0, channels_out: 0, label: "FC8X".into(), device_ids: vec![], profile: None };
+        let p = n.add_edge_port("fc8x-1", &info, false).unwrap();
+        let get = |i| n.invoke(p.oid, (1, 1), &json!({ "id": { "level": 4, "index": i } })).value.unwrap();
+        assert_eq!((get(1), get(17)), (json!(9), Value::Null));
+        let mut ev = n.subscribe_changes();
+        p.set_controls_role(Some("panel")).unwrap();
+        assert_eq!(get(17), json!("panel"));
+        let c = ev.try_recv().unwrap();
+        assert_eq!((c.oid, c.property), (p.oid, (4, 17)));
+        // read only over IS-12
+        assert_eq!(n.invoke(p.oid, (1, 2), &json!({ "id": { "level": 4, "index": 17 }, "value": "x" })).status, 405);
     }
 
     #[test]

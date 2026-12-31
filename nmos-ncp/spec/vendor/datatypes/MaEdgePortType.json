@@ -42,6 +42,26 @@
       "description": "Anything else; label says what",
       "name": "Other",
       "value": 7
+    },
+    {
+      "description": "A USB / host sound card on a thin host; profile e.g. 'usb-uac2-2x2-48k'",
+      "name": "UsbAudio",
+      "value": 8
+    },
+    {
+      "description": "Keys, encoders, faders, screens without audio (channels 0 / 0); its controls are the member its controlsRole names (MaPanelKeys, MaPanelFaders, MaPanelMeters)",
+      "name": "ControlSurface",
+      "value": 9
+    },
+    {
+      "description": "A video output (HDMI/DP/SDI monitor out) fed from a plant video flow; profile = the current mode",
+      "name": "DisplayOut",
+      "value": 10
+    },
+    {
+      "description": "A virtual port: one slot of a gateway's fixed leg pool; a call or peer binds to a free one, its remote in peer",
+      "name": "GatewayLeg",
+      "value": 11
     }
   ],
   "constraints": null
