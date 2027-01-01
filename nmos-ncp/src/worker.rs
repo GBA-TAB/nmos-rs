@@ -640,7 +640,22 @@ mod tests {
         assert_eq!(kinds["items"][2]["name"], "Bus");
         assert_eq!((&kinds["items"][6]["name"], &kinds["items"][6]["value"]), (&json!("Vca"), &json!(6)), "added after Return, nothing renumbered");
         let strip = r.class_descriptor(&[1, 2, 0, 6], false).unwrap();
-        assert_eq!(strip["methods"][0]["name"], "SetVcas");
+        // the VCA additions: 3p15-3p17 read-only, 3p15 a sequence that is never null, 3p16/3p17 nullable
+        let props = strip["properties"].as_array().unwrap();
+        for (index, name, type_name, nullable, seq) in [(15, "vcas", "NcString", false, true), (16, "vcaGainDb", "NcFloat32", true, false), (17, "vcaMuted", "NcBoolean", true, false)] {
+            let p = props.iter().find(|p| p["id"] == json!({ "level": 3, "index": index })).unwrap_or_else(|| panic!("3p{index}"));
+            assert_eq!((&p["name"], &p["typeName"]), (&json!(name), &json!(type_name)), "3p{index}");
+            assert_eq!((&p["isReadOnly"], &p["isNullable"], &p["isSequence"]), (&json!(true), &json!(nullable), &json!(seq)), "3p{index}");
+        }
+        let m = &strip["methods"][0];
+        assert_eq!((&m["name"], &m["id"], &m["resultDatatype"]), (&json!("SetVcas"), &json!({ "level": 3, "index": 1 }), &json!("NcMethodResult")));
+        let params: Vec<(&str, &str, bool, bool)> = m["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p["name"].as_str().unwrap(), p["typeName"].as_str().unwrap(), p["isSequence"].as_bool().unwrap(), p["isNullable"].as_bool().unwrap()))
+            .collect();
+        assert_eq!(params, [("vcas", "NcString", true, false), ("fromVcas", "NcString", true, false), ("keepLevel", "NcBoolean", false, false)]);
     }
 
     #[tokio::test]

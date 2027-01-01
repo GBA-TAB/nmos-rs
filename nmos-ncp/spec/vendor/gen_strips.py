@@ -73,12 +73,12 @@ def method(level, index, name, result, desc, params):
 GAIN = num(-128.0, 12.0, 0.1)
 
 strip = {
-    "description": "Mordor Audio: one strip of a submixer (a channel, a master or a bus) as a control surface sees it: its fader, mute and cue (its meter is in the submixer's MaSubmixerMeters, role <submixer>/meters). A property not in controls reads null and refuses a Set (PropertyReadOnly). The device's mixer is the truth: a Set moves the strip through the mixer's own control path, and every client sees the result",
+    "description": "Mordor Audio: one strip of a submixer (a channel, a master, a bus or a VCA) as a control surface sees it: its fader, mute and cue (its meter is in the submixer's MaSubmixerMeters, role <submixer>/meters). A property not in controls reads null and refuses a Set (PropertyReadOnly). The device's mixer is the truth: a Set moves the strip through the mixer's own control path, and every client sees the result. A VCA (kind Vca) is a fader and mute for its member strips: 0 channels, no sources, no entry in the meters' peaks",
     "classId": [1, 2, 0, 6], "name": "MaStrip", "fixedRole": None,
     "properties": [
-        prop(3, 1, "kind", "MaStripKind", "Channel, master or bus"),
+        prop(3, 1, "kind", "MaStripKind", "Channel, master, bus or VCA"),
         prop(3, 2, "position", "NcUint16", "Its place among the strips of the same kind, in the mixer's own order (from 0)"),
-        prop(3, 3, "channels", "NcUint16", "Its audio channels"),
+        prop(3, 3, "channels", "NcUint16", "Its audio channels; 0 exactly for a VCA (it carries no sound: no sources, no entry in the meters' peaks)"),
         prop(3, 4, "label", "NcString", "The mixer's label for it (also its userLabel)"),
         prop(3, 5, "source", "NcString", "What is patched into it: the patch bay's wire names of its channels, comma separated, empty where nothing is", nullable=True),
         prop(3, 6, "gainDb", "NcFloat32", "The fader, dB (-128 = off). Reads the level it is going to (during a timed fade: the level now), to 0.1 dB", ro=False, nullable=True, constraints=GAIN),
@@ -88,14 +88,14 @@ strip = {
         prop(3, 10, "cuePfl", "NcBoolean", "Channels: true = cued before the fader (PFL), false = after it (AFL); kept for the next cue while not cued. Null where the strip has one cue point", ro=False, nullable=True),
         prop(3, 11, "solo", "NcBoolean", "Soloed (channels)", nullable=True),
         prop(3, 12, "controls", "NcString", "Which of gainDb, mute, cue, cuePfl, solo this strip has", seq=True),
-        prop(3, 13, "sources", "MaStripSource", "What is patched into each of its channels", seq=True),
+        prop(3, 13, "sources", "MaStripSource", "What is patched into each of its channels; empty for a VCA", seq=True),
         prop(3, 14, "tags", "MaCategoryTag", "Its category tags, the mixer's own (a bank by category selects on them)", seq=True),
         prop(3, 15, "vcas", "NcString", "The VCAs it belongs to, their role paths within the submixer's block (strips/vca-0)", seq=True),
         prop(3, 16, "vcaGainDb", "NcFloat32", "The plain sum of its VCAs' faders, dB, not limited at the top (two at +12 = +24); -128 = one is off, or the sum is that low; a mute does not change it; null = in no VCA", nullable=True),
         prop(3, 17, "vcaMuted", "NcBoolean", "The mute of at least one of its VCAs is on (a VCA at off does not set it); null = in no VCA", nullable=True),
     ],
     "methods": [
-        method(3, 1, "SetVcas", "NcMethodResult", "Sets the VCAs it belongs to, the whole list in one command, all or nothing. Refused when its list is no longer fromVcas (compared when the change is applied); a strip or VCA named twice is invalid. A refusal's errorMessage is a fixed code, a colon and a sentence to show (stale: ..., vca-muted: ..., vca-off, vca-moving, fader-moving, over-limit, invalid). The answer comes when the change is applied or refused", [
+        method(3, 1, "SetVcas", "NcMethodResult", "Sets the VCAs it belongs to, the whole list in one command, all or nothing. Refused when its list is no longer fromVcas (compared when the change is applied); a VCA named twice in vcas or fromVcas is invalid. Only channels and masters take it: a bus or a VCA answers invalid. A refusal's errorMessage is a fixed code, a colon and a sentence to show (stale: ..., vca-muted: ..., vca-off, vca-moving, fader-moving, over-limit, invalid; from the router locked-own and locked-other; on the GPU host also gain-loop and no-room). The answer comes when the change is applied or refused", [
             param("vcas", "NcString", "The VCAs it is to belong to, their role paths (strips/vca-0), in any order", seq=True),
             param("fromVcas", "NcString", "The list the change was made from, in any order: refused (stale) when the strip's list is no longer this one", seq=True),
             param("keepLevel", "NcBoolean", "true (keep the level): its own fader takes the difference at once, so nothing is heard; refused when a VCA joined or left is muted, off or moving, its own fader is moving, or it would need more than +12 dB. false (keep the fader): its own fader stays and the level changes over a ramp")]),

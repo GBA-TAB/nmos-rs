@@ -1,5 +1,5 @@
 {
-  "description": "Mordor Audio: one strip of a submixer (a channel, a master or a bus) as a control surface sees it: its fader, mute and cue (its meter is in the submixer's MaSubmixerMeters, role <submixer>/meters). A property not in controls reads null and refuses a Set (PropertyReadOnly). The device's mixer is the truth: a Set moves the strip through the mixer's own control path, and every client sees the result",
+  "description": "Mordor Audio: one strip of a submixer (a channel, a master, a bus or a VCA) as a control surface sees it: its fader, mute and cue (its meter is in the submixer's MaSubmixerMeters, role <submixer>/meters). A property not in controls reads null and refuses a Set (PropertyReadOnly). The device's mixer is the truth: a Set moves the strip through the mixer's own control path, and every client sees the result. A VCA (kind Vca) is a fader and mute for its member strips: 0 channels, no sources, no entry in the meters' peaks",
   "classId": [
     1,
     2,
@@ -10,7 +10,7 @@
   "fixedRole": null,
   "properties": [
     {
-      "description": "Channel, master or bus",
+      "description": "Channel, master, bus or VCA",
       "id": {
         "level": 3,
         "index": 1
@@ -38,7 +38,7 @@
       "constraints": null
     },
     {
-      "description": "Its audio channels",
+      "description": "Its audio channels; 0 exactly for a VCA (it carries no sound: no sources, no entry in the meters' peaks)",
       "id": {
         "level": 3,
         "index": 3
@@ -183,7 +183,7 @@
       "constraints": null
     },
     {
-      "description": "What is patched into each of its channels",
+      "description": "What is patched into each of its channels; empty for a VCA",
       "id": {
         "level": 3,
         "index": 13
@@ -255,7 +255,7 @@
   ],
   "methods": [
     {
-      "description": "Sets the VCAs it belongs to, the whole list in one command, all or nothing. Refused when its list is no longer fromVcas (compared when the change is applied); a strip or VCA named twice is invalid. A refusal's errorMessage is a fixed code, a colon and a sentence to show (stale: ..., vca-muted: ..., vca-off, vca-moving, fader-moving, over-limit, invalid). The answer comes when the change is applied or refused",
+      "description": "Sets the VCAs it belongs to, the whole list in one command, all or nothing. Refused when its list is no longer fromVcas (compared when the change is applied); a VCA named twice in vcas or fromVcas is invalid. Only channels and masters take it: a bus or a VCA answers invalid. A refusal's errorMessage is a fixed code, a colon and a sentence to show (stale: ..., vca-muted: ..., vca-off, vca-moving, fader-moving, over-limit, invalid; from the router locked-own and locked-other; on the GPU host also gain-loop and no-room). The answer comes when the change is applied or refused",
       "id": {
         "level": 3,
         "index": 1
