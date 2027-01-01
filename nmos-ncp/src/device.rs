@@ -127,6 +127,8 @@ pub(crate) struct Inner {
     pub device_state: Option<u8>,
     /// Edge ports' leases (edge.rs), by port oid: never in a property (the token is the caller's proof).
     pub(crate) edge: BTreeMap<u64, crate::edge::Lease>,
+    /// Panel faders' and meters' write functions and summary clocks (panel.rs), by oid.
+    pub(crate) panels: BTreeMap<u64, crate::panel::Slot>,
     /// The app's IS-13 store, once linked ([`Ncp::set_annotations`], annotation.rs).
     pub(crate) annotations: Option<crate::annotation::Annotations>,
     /// The workers of [`Ncp::add_worker`] (worker.rs), by oid: how a property Set applies (None: refused).
@@ -240,7 +242,7 @@ impl Ncp {
         objects.insert(DEVICE_MANAGER_OID, dm);
         objects.insert(CLASS_MANAGER_OID, obj(CLASS_CLASS_MANAGER, "ClassManager", Some(ROOT_OID)));
         let (changes, _) = broadcast::channel(1024);
-        Ncp { inner: Arc::new(Mutex::new(Inner { objects, next_oid: 4, health: None, device_state: None, edge: BTreeMap::new(), annotations: None, setters: BTreeMap::new(), methods: BTreeMap::new(), sessions: SessionStats::default() })), changes }
+        Ncp { inner: Arc::new(Mutex::new(Inner { objects, next_oid: 4, health: None, device_state: None, edge: BTreeMap::new(), panels: BTreeMap::new(), annotations: None, setters: BTreeMap::new(), methods: BTreeMap::new(), sessions: SessionStats::default() })), changes }
     }
 
     pub fn subscribe_changes(&self) -> broadcast::Receiver<Change> {
@@ -272,11 +274,13 @@ impl Ncp {
         }
         g.setters.remove(&oid);
         g.methods.remove(&oid);
+        g.panels.remove(&oid);
         let mut inside = o.members;
         while let Some(m) = inside.pop() {
             g.setters.remove(&m);
             g.methods.remove(&m);
             g.edge.remove(&m);
+            g.panels.remove(&m);
             if let Some(x) = g.objects.remove(&m) {
                 inside.extend(x.members);
             }
@@ -491,6 +495,11 @@ impl Ncp {
             (3, _) if derives_from(&class_id, CLASS_MATRIX) => {
                 let o = &g.objects[&oid];
                 crate::matrix::read(o, method, args)
+            }
+            // a panel's faders and meters (panel.rs, status monitors too): the write methods, under the port's lease
+            (4, _) if derives_from(&class_id, crate::panel::CLASS_PANEL_FADERS) || derives_from(&class_id, crate::panel::CLASS_PANEL_METERS) => {
+                drop(g);
+                crate::panel::invoke(self, oid, &class_id, method.1, args)
             }
             // an edge port's lease methods (edge.rs, MaEdgePort derives from NcStatusMonitor, so ahead of the monitors'
             // counters): not in this version, nothing changes

@@ -1,0 +1,23 @@
+{
+  "description": "Why a fader moved",
+  "name": "MaPanelFaderCause",
+  "type": 3,
+  "items": [
+    {
+      "description": "Someone moved it",
+      "name": "User",
+      "value": 0
+    },
+    {
+      "description": "Its motor moved it",
+      "name": "Motor",
+      "value": 1
+    },
+    {
+      "description": "A device that reports motor moves and cannot tell them from a user's",
+      "name": "Unknown",
+      "value": 2
+    }
+  ],
+  "constraints": null
+}

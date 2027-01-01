@@ -1,0 +1,33 @@
+{
+  "description": "One meter on a surface",
+  "name": "MaPanelMeter",
+  "type": 2,
+  "fields": [
+    {
+      "description": "The meter, from 0",
+      "name": "index",
+      "typeName": "NcUint32",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "dBFS, as shown",
+      "name": "level",
+      "typeName": "NcFloat64",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "dBFS; null = the device has no separate peak indication",
+      "name": "peak",
+      "typeName": "NcFloat64",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

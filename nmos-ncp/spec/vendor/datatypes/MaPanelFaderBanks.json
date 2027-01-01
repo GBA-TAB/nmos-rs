@@ -1,0 +1,33 @@
+{
+  "description": "A fader surface's banks",
+  "name": "MaPanelFaderBanks",
+  "type": 2,
+  "fields": [
+    {
+      "description": "Strips per bank",
+      "name": "size",
+      "typeName": "NcUint32",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "Banks",
+      "name": "count",
+      "typeName": "NcUint32",
+      "isNullable": false,
+      "isSequence": false,
+      "constraints": null
+    },
+    {
+      "description": "The bank shown; null = the device switches banks itself and does not report it",
+      "name": "current",
+      "typeName": "NcUint32",
+      "isNullable": true,
+      "isSequence": false,
+      "constraints": null
+    }
+  ],
+  "parentType": null,
+  "constraints": null
+}

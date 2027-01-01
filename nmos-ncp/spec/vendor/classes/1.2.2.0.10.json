@@ -1,0 +1,73 @@
+{
+ "description": "Meters shown on a surface (PROPOSAL-2026-12-13-EDGE-FUNCTIONS §3.3, 33 2026-12-29, FC8X): a member under the device's 'controls' block, covered by its port's lease like MaPanelFaders. The levels come from the core's metering (BCP-008 / mxl-audio-meter), not from the surface. A SetLevels raises no PropertyChanged on meters: at most one a second, as a sampled summary, so 10-20 Hz x N meters does not go to every subscriber",
+ "classId": [
+  1,
+  2,
+  2,
+  0,
+  10
+ ],
+ "name": "MaPanelMeters",
+ "fixedRole": null,
+ "properties": [
+  {
+   "description": "Every meter, by index, in dBFS as the device shows them (clamped)",
+   "id": {
+    "level": 4,
+    "index": 1
+   },
+   "name": "meters",
+   "typeName": "MaPanelMeter",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": true,
+   "isDeprecated": false,
+   "constraints": null
+  },
+  {
+   "description": "What the device can show: minDb..maxDb, and the update rate it is driven at",
+   "id": {
+    "level": 4,
+    "index": 2
+   },
+   "name": "scale",
+   "typeName": "MaPanelMeterScale",
+   "isReadOnly": true,
+   "isNullable": false,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
+  }
+ ],
+ "methods": [
+  {
+   "description": "Shows levels. A level the device cannot show is clamped by the device (a Get of meters reads the clamped value back); an unknown index or a level that is not a number refuses the call (417)",
+   "id": {
+    "level": 4,
+    "index": 1
+   },
+   "name": "SetLevels",
+   "resultDatatype": "NcMethodResult",
+   "parameters": [
+    {
+     "description": "All or some meters: index, level and peak in dBFS (peak ignored where the device has none)",
+     "name": "levels",
+     "typeName": "MaPanelMeterSetLevel",
+     "isNullable": false,
+     "isSequence": true,
+     "constraints": null
+    },
+    {
+     "description": "The lease token of the edge port whose controlsRole covers this object (§4 lease scope): required while the port is leased, null or absent while it is free",
+     "name": "leaseToken",
+     "typeName": "NcString",
+     "isNullable": true,
+     "isSequence": false,
+     "constraints": null
+    }
+   ],
+   "isDeprecated": false
+  }
+ ],
+ "events": []
+}

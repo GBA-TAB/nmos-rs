@@ -233,6 +233,20 @@
    "isSequence": true,
    "isDeprecated": false,
    "constraints": null
+  },
+  {
+   "description": "The role path, below the device's 'controls' block, of the controls this port's lease covers ('panel', 'deck', 'hdmi-a-1'); null = the port has no controls. The lease token is also those controls' write token (EDGE-FUNCTIONS §3.2, §4); one port has at most one controls member and no two ports name the same one (C-EDGE-9). Id 4p17: the proposal's 4p16 is peerLink",
+   "id": {
+    "level": 4,
+    "index": 17
+   },
+   "name": "controlsRole",
+   "typeName": "NcString",
+   "isReadOnly": true,
+   "isNullable": true,
+   "isSequence": false,
+   "isDeprecated": false,
+   "constraints": null
   }
  ],
  "methods": [
