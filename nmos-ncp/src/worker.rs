@@ -623,11 +623,12 @@ mod tests {
             }
             assert!(derives_from(&id, crate::device::CLASS_WORKER));
         }
-        let chain = r.class_descriptor(&[1, 2, 0, 10], false).unwrap();
-        for m in chain["methods"].as_array().unwrap() {
-            assert!(r.datatype_descriptor(m["resultDatatype"].as_str().unwrap(), false).is_some(), "{}", m["name"]);
-            for p in m["parameters"].as_array().unwrap() {
-                assert!(r.datatype_descriptor(p["typeName"].as_str().unwrap(), false).is_some(), "{}.{}", m["name"], p["name"]);
+        for id in [[1, 2, 0, 6], [1, 2, 0, 10]] {
+            for m in r.class_descriptor(&id, false).unwrap()["methods"].as_array().unwrap() {
+                assert!(r.datatype_descriptor(m["resultDatatype"].as_str().unwrap(), false).is_some(), "{}", m["name"]);
+                for p in m["parameters"].as_array().unwrap() {
+                    assert!(r.datatype_descriptor(p["typeName"].as_str().unwrap(), false).is_some(), "{}.{}", m["name"], p["name"]);
+                }
             }
         }
         for t in ["MaStripSource", "MaCategoryTag", "MaSubmixerSection", "MaStripPeak", "MaChainStage", "MaChainStageWanted", "MaMethodResultChainRevision"] {
@@ -635,7 +636,11 @@ mod tests {
                 assert!(r.datatype_descriptor(f["typeName"].as_str().unwrap(), false).is_some(), "{t}.{}", f["name"]);
             }
         }
-        assert_eq!(r.datatype_descriptor("MaStripKind", false).unwrap()["items"][2]["name"], "Bus");
+        let kinds = r.datatype_descriptor("MaStripKind", false).unwrap();
+        assert_eq!(kinds["items"][2]["name"], "Bus");
+        assert_eq!((&kinds["items"][6]["name"], &kinds["items"][6]["value"]), (&json!("Vca"), &json!(6)), "added after Return, nothing renumbered");
+        let strip = r.class_descriptor(&[1, 2, 0, 6], false).unwrap();
+        assert_eq!(strip["methods"][0]["name"], "SetVcas");
     }
 
     #[tokio::test]

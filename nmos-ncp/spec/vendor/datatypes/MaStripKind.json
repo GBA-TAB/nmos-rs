@@ -24,7 +24,7 @@
       "value": 3
     },
     {
-      "description": "A group or VCA",
+      "description": "A group bus (sound runs through it)",
       "name": "Group",
       "value": 4
     },
@@ -32,6 +32,11 @@
       "description": "An effects or external return",
       "name": "Return",
       "value": 5
+    },
+    {
+      "description": "A VCA: a fader and mute for its member strips, no sound of its own (channels 0)",
+      "name": "Vca",
+      "value": 6
     }
   ],
   "constraints": null

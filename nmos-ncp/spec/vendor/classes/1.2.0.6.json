@@ -209,8 +209,87 @@
       "isSequence": true,
       "isDeprecated": false,
       "constraints": null
+    },
+    {
+      "description": "The VCAs it belongs to, their role paths within the submixer's block (strips/vca-0)",
+      "id": {
+        "level": 3,
+        "index": 15
+      },
+      "name": "vcas",
+      "typeName": "NcString",
+      "isReadOnly": true,
+      "isNullable": false,
+      "isSequence": true,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "The plain sum of its VCAs' faders, dB, not limited at the top (two at +12 = +24); -128 = one is off, or the sum is that low; a mute does not change it; null = in no VCA",
+      "id": {
+        "level": 3,
+        "index": 16
+      },
+      "name": "vcaGainDb",
+      "typeName": "NcFloat32",
+      "isReadOnly": true,
+      "isNullable": true,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    },
+    {
+      "description": "The mute of at least one of its VCAs is on (a VCA at off does not set it); null = in no VCA",
+      "id": {
+        "level": 3,
+        "index": 17
+      },
+      "name": "vcaMuted",
+      "typeName": "NcBoolean",
+      "isReadOnly": true,
+      "isNullable": true,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
     }
   ],
-  "methods": [],
+  "methods": [
+    {
+      "description": "Sets the VCAs it belongs to, the whole list in one command, all or nothing. Refused when its list is no longer fromVcas (compared when the change is applied); a strip or VCA named twice is invalid. A refusal's errorMessage is a fixed code, a colon and a sentence to show (stale: ..., vca-muted: ..., vca-off, vca-moving, fader-moving, over-limit, invalid). The answer comes when the change is applied or refused",
+      "id": {
+        "level": 3,
+        "index": 1
+      },
+      "name": "SetVcas",
+      "resultDatatype": "NcMethodResult",
+      "parameters": [
+        {
+          "description": "The VCAs it is to belong to, their role paths (strips/vca-0), in any order",
+          "name": "vcas",
+          "typeName": "NcString",
+          "isNullable": false,
+          "isSequence": true,
+          "constraints": null
+        },
+        {
+          "description": "The list the change was made from, in any order: refused (stale) when the strip's list is no longer this one",
+          "name": "fromVcas",
+          "typeName": "NcString",
+          "isNullable": false,
+          "isSequence": true,
+          "constraints": null
+        },
+        {
+          "description": "true (keep the level): its own fader takes the difference at once, so nothing is heard; refused when a VCA joined or left is muted, off or moving, its own fader is moving, or it would need more than +12 dB. false (keep the fader): its own fader stays and the level changes over a ramp",
+          "name": "keepLevel",
+          "typeName": "NcBoolean",
+          "isNullable": false,
+          "isSequence": false,
+          "constraints": null
+        }
+      ],
+      "isDeprecated": false
+    }
+  ],
   "events": []
 }

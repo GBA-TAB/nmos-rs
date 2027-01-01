@@ -4,7 +4,7 @@
   "type": 2,
   "fields": [
     {
-      "description": "inputs, strips, sends, masters, cue, monitor, meters or chains",
+      "description": "inputs, strips, sends, masters, cue, monitor, meters, chains or vcas",
       "name": "name",
       "typeName": "NcString",
       "isNullable": false,

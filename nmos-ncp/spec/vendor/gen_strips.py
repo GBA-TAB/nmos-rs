@@ -27,7 +27,8 @@ datatypes = [
     enum("MaStripKind", "What a strip is in its submixer", [
         ("Channel", "An input channel (a track)"), ("Master", "A master: a controllable output strip"),
         ("Bus", "A summing bus (no fader of its own)"), ("Aux", "An aux send master"),
-        ("Group", "A group or VCA"), ("Return", "An effects or external return")]),
+        ("Group", "A group bus (sound runs through it)"), ("Return", "An effects or external return"),
+        ("Vca", "A VCA: a fader and mute for its member strips, no sound of its own (channels 0)")]),
     struct("MaStripSource", "What is patched into one channel of a strip", [
         field("channel", "NcUint16", "The strip's channel, from 0"),
         field("source", "NcString", "The patch bay's wire name of the source channel (input:in-01#0), null when nothing is patched", nullable=True),
@@ -40,7 +41,7 @@ datatypes = [
         field("tag", "NcString", "The tag in that layer (Commentary, Music, ...)"),
     ]),
     struct("MaSubmixerSection", "A section a submixer offers, and which object or matrix provides it", [
-        field("name", "NcString", "inputs, strips, sends, masters, cue, monitor, meters or chains"),
+        field("name", "NcString", "inputs, strips, sends, masters, cue, monitor, meters, chains or vcas"),
         field("provider", "NcString", "strips (MaStrip objects in a block), chains (MaStripChain objects in a block), matrix (an MaMatrix) or object (one worker: MaListenOutput, MaSubmixerMeters)"),
         field("role", "NcString", "The provider's role path from the root, its roles joined with '/' (m0/strips, m0-sends)"),
     ]),
@@ -63,6 +64,12 @@ datatypes = [
     ], parent="NcMethodResult"),
 ]
 
+def param(name, type_name, desc, nullable=False, seq=False):
+    return {"description": desc, "name": name, "typeName": type_name, "isNullable": nullable, "isSequence": seq, "constraints": None}
+
+def method(level, index, name, result, desc, params):
+    return {"description": desc, "id": {"level": level, "index": index}, "name": name, "resultDatatype": result, "parameters": params, "isDeprecated": False}
+
 GAIN = num(-128.0, 12.0, 0.1)
 
 strip = {
@@ -83,8 +90,16 @@ strip = {
         prop(3, 12, "controls", "NcString", "Which of gainDb, mute, cue, cuePfl, solo this strip has", seq=True),
         prop(3, 13, "sources", "MaStripSource", "What is patched into each of its channels", seq=True),
         prop(3, 14, "tags", "MaCategoryTag", "Its category tags, the mixer's own (a bank by category selects on them)", seq=True),
+        prop(3, 15, "vcas", "NcString", "The VCAs it belongs to, their role paths within the submixer's block (strips/vca-0)", seq=True),
+        prop(3, 16, "vcaGainDb", "NcFloat32", "The plain sum of its VCAs' faders, dB, not limited at the top (two at +12 = +24); -128 = one is off, or the sum is that low; a mute does not change it; null = in no VCA", nullable=True),
+        prop(3, 17, "vcaMuted", "NcBoolean", "The mute of at least one of its VCAs is on (a VCA at off does not set it); null = in no VCA", nullable=True),
     ],
-    "methods": [],
+    "methods": [
+        method(3, 1, "SetVcas", "NcMethodResult", "Sets the VCAs it belongs to, the whole list in one command, all or nothing. Refused when its list is no longer fromVcas (compared when the change is applied); a strip or VCA named twice is invalid. A refusal's errorMessage is a fixed code, a colon and a sentence to show (stale: ..., vca-muted: ..., vca-off, vca-moving, fader-moving, over-limit, invalid). The answer comes when the change is applied or refused", [
+            param("vcas", "NcString", "The VCAs it is to belong to, their role paths (strips/vca-0), in any order", seq=True),
+            param("fromVcas", "NcString", "The list the change was made from, in any order: refused (stale) when the strip's list is no longer this one", seq=True),
+            param("keepLevel", "NcBoolean", "true (keep the level): its own fader takes the difference at once, so nothing is heard; refused when a VCA joined or left is muted, off or moving, its own fader is moving, or it would need more than +12 dB. false (keep the fader): its own fader stays and the level changes over a ramp")]),
+    ],
     "events": [],
 }
 
@@ -128,12 +143,6 @@ meters = {
     "methods": [],
     "events": [],
 }
-
-def param(name, type_name, desc, nullable=False, seq=False):
-    return {"description": desc, "name": name, "typeName": type_name, "isNullable": nullable, "isSequence": seq, "constraints": None}
-
-def method(level, index, name, result, desc, params):
-    return {"description": desc, "id": {"level": level, "index": index}, "name": name, "resultDatatype": result, "parameters": params, "isDeprecated": False}
 
 REVISION = param("revision", "NcString", "Refused (Conflict) when the chain is no longer at this revision; null: the last change wins", nullable=True)
 
