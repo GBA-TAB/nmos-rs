@@ -4,9 +4,13 @@
 //! counters and `overallStatus` (the worst domain status) as BCP-008 asks.
 //!
 //! A leg whose edge follows a source on another clock than the plant's (W-983 E4) also reports
-//! `foreignClock` (5p7, an `MaForeignClock`; [`Monitor::set_foreign_clock`]) on the audio monitors
-//! and on the stream monitors ([`Ncp::add_stream_monitor`]); synchronization stays NotUsed for the
-//! source side, and a slip degrades the monitor's status with the reason [`FOREIGN_CLOCK_SLIP`].
+//! `foreignClock` (5p7, an `MaForeignClock`) on the audio monitors and on the stream monitors
+//! ([`Ncp::add_stream_monitor`]); synchronization stays NotUsed for the source side, and a slip
+//! degrades the Stream status with the reason [`FOREIGN_CLOCK_SLIP`] for 10 s. The way to use it:
+//! [`Monitor::report_foreign_clock`] on every report, which does both.
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
 use serde_json::{Value, json};
 
 use crate::device::{
@@ -18,6 +22,12 @@ use crate::device::{
 pub const FOREIGN_CLOCK_PROPERTY: (i64, i64) = (5, 7);
 /// W-983 E4: the reason a foreign-clock slip lists in the status it degrades (PartiallyHealthy).
 pub const FOREIGN_CLOCK_SLIP: &str = "foreign clock slip";
+/// W-983 E4: a drop or repeat keeps the stream degraded this long after it ([`Monitor::report_foreign_clock`]).
+pub const FOREIGN_CLOCK_SLIP_WINDOW: Duration = Duration::from_secs(10);
+/// `foreignClock`'s ppm is published in steps of this; a change smaller than it is no change.
+pub const FOREIGN_CLOCK_PPM_STEP: f64 = 0.1;
+/// A change of `foreignClock` that is only its ppm is notified at most once per this.
+pub const FOREIGN_CLOCK_PPM_INTERVAL: Duration = Duration::from_secs(1);
 
 /// `MaForeignClockState`: how an edge follows a source on another clock than the plant's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,19 +60,48 @@ impl ForeignClock {
         json!({ "state": self.state as u8, "ppm": self.ppm.filter(|p| p.is_finite()), "drops": self.drops, "repeats": self.repeats })
     }
 
-    /// `value` (a stored `MaForeignClock`, or null for None) already says this, without building one.
-    fn is(this: Option<&ForeignClock>, value: &Value) -> bool {
-        match this {
-            None => value.is_null(),
-            Some(f) => {
-                value.is_object()
-                    && value["state"].as_u64() == Some(f.state as u64)
-                    && value["ppm"].as_f64() == f.ppm.filter(|p| p.is_finite())
-                    && value["drops"].as_u64() == Some(f.drops)
-                    && value["repeats"].as_u64() == Some(f.repeats)
-            }
+    /// The ppm as published: finite, in [`FOREIGN_CLOCK_PPM_STEP`]s.
+    fn ppm_shown(&self) -> Option<f64> {
+        self.ppm.filter(|p| p.is_finite()).map(|p| (p / FOREIGN_CLOCK_PPM_STEP).round() * FOREIGN_CLOCK_PPM_STEP)
+    }
+
+    /// How this differs from `value` (a stored `MaForeignClock`, or null for None), without building one.
+    fn diff(this: Option<&ForeignClock>, value: &Value) -> Diff {
+        let Some(f) = this else { return if value.is_null() { Diff::Same } else { Diff::Other } };
+        if !value.is_object()
+            || value["state"].as_u64() != Some(f.state as u64)
+            || value["drops"].as_u64() != Some(f.drops)
+            || value["repeats"].as_u64() != Some(f.repeats)
+        {
+            return Diff::Other;
+        }
+        match (value["ppm"].as_f64(), f.ppm.filter(|p| p.is_finite())) {
+            (None, None) => Diff::Same,
+            (Some(_), None) | (None, Some(_)) => Diff::Other,
+            // hysteresis: against the published value, so jitter around a step's edge sends nothing
+            (Some(shown), Some(p)) if (p - shown).abs() < FOREIGN_CLOCK_PPM_STEP - 1e-9 => Diff::Same,
+            (Some(_), Some(_)) => Diff::PpmOnly,
         }
     }
+}
+
+#[derive(Debug, PartialEq)]
+enum Diff {
+    Same,
+    /// Only the ppm moved (a step or more): rate-limited.
+    PpmOnly,
+    /// The state, drops, repeats, or null-ness changed: sent at once.
+    Other,
+}
+
+/// A monitor's memory for `foreignClock` (shared by its clones).
+#[derive(Debug, Default)]
+struct ForeignTrack {
+    /// When foreignClock was last notified.
+    sent: Option<Instant>,
+    /// drops + repeats at the last report, and when they last went up.
+    slips: Option<u64>,
+    last_slip: Option<Instant>,
 }
 
 /// `NcOverallStatus` / `NcStreamStatus` / `NcEssenceStatus` / `NcConnectionStatus` /
@@ -145,6 +184,7 @@ pub struct Monitor {
     pub oid: u64,
     pub kind: Kind,
     ext: Ext,
+    foreign: Arc<Mutex<ForeignTrack>>,
 }
 
 impl Ncp {
@@ -223,7 +263,7 @@ impl Ncp {
         };
         let oid = self.add_object(o);
         self.update_health();
-        Monitor { ncp: self.clone(), oid, kind, ext }
+        Monitor { ncp: self.clone(), oid, kind, ext, foreign: Default::default() }
     }
 }
 
@@ -307,24 +347,71 @@ impl Monitor {
         self.ncp.set_internal(self.oid, (5, 6), detail.cloned().unwrap_or(Value::Null));
     }
 
-    /// W-983 E4: how this leg's edge follows a source on a foreign clock (`foreignClock`, 5p7, an
-    /// `MaForeignClock`), or None (null) when the leg has no foreign clock. Call it on every
-    /// report: an unchanged value costs a compare under the device lock (nothing built, nothing
-    /// sent); a change is one PropertyChanged. The status a slip degrades, with the reason
-    /// [`FOREIGN_CLOCK_SLIP`], is the application's [`Monitor::set_status`]. Does nothing on a
-    /// plain monitor.
+    /// W-983 E4, the way to use `foreignClock`: on every report, the leg's follow state (None: the
+    /// leg has no foreign clock) and the Stream status the application judged with its other
+    /// reasons (e.g. "source loss"). Sets `foreignClock` ([`Monitor::set_foreign_clock_at`]) and the
+    /// Stream status: while the state is Slipping, or for [`FOREIGN_CLOCK_SLIP_WINDOW`] after drops
+    /// or repeats went up, at least PartiallyHealthy with [`FOREIGN_CLOCK_SLIP`] first in the reason
+    /// ("foreign clock slip; source loss"); otherwise `stream` and `reasons` as given (joined with
+    /// "; "). The first report's counts are the baseline, not a slip. Returns whether the slip
+    /// degraded the stream. Synchronization is not touched (it stays NotUsed for the source side).
+    pub fn report_foreign_clock(&self, foreign_clock: Option<ForeignClock>, now: Instant, stream: Status, reasons: &[&str]) -> bool {
+        let slipped = {
+            let mut t = self.foreign.lock().unwrap();
+            if let Some(f) = &foreign_clock {
+                let n = f.drops.saturating_add(f.repeats);
+                if t.slips.is_some_and(|before| n > before) {
+                    t.last_slip = Some(now);
+                }
+                t.slips = Some(n);
+            }
+            t.last_slip.is_some_and(|at| now.saturating_duration_since(at) < FOREIGN_CLOCK_SLIP_WINDOW)
+        };
+        let degraded = slipped || foreign_clock.is_some_and(|f| f.state == FollowState::Slipping);
+        self.set_foreign_clock_at(foreign_clock, now);
+        let message = match (degraded, reasons) {
+            (_, []) if !degraded => None,
+            (true, []) => Some(FOREIGN_CLOCK_SLIP.to_string()),
+            (true, r) => Some(format!("{FOREIGN_CLOCK_SLIP}; {}", r.join("; "))),
+            (false, r) => Some(r.join("; ")),
+        };
+        let status = if degraded { stream.max(Status::PartiallyHealthy) } else { stream };
+        self.set_status(Domain::Stream, status, message.as_deref());
+        degraded
+    }
+
+    /// `foreignClock` (W-983 E4, 5p7, an `MaForeignClock`), or None (null) when the leg has no
+    /// foreign clock; [`Monitor::report_foreign_clock`] calls it with the stream status. Call it on
+    /// every report. The ppm is published in [`FOREIGN_CLOCK_PPM_STEP`]s and a move smaller than one
+    /// step from the published value is no change (a servo's jitter sends nothing); a change that is
+    /// only the ppm is notified at most once per [`FOREIGN_CLOCK_PPM_INTERVAL`] (the latest value
+    /// then); a change of the state, drops, repeats or to/from null at once. An unchanged value
+    /// costs a compare under the device lock (nothing built, nothing sent). Does nothing on a plain
+    /// monitor.
     pub fn set_foreign_clock(&self, foreign_clock: Option<ForeignClock>) {
+        self.set_foreign_clock_at(foreign_clock, Instant::now());
+    }
+
+    /// [`Monitor::set_foreign_clock`] at `now`.
+    pub fn set_foreign_clock_at(&self, foreign_clock: Option<ForeignClock>, now: Instant) {
         if self.ext == Ext::Plain {
             return;
         }
-        {
+        let diff = {
             let g = self.ncp.inner.lock().unwrap();
             let Some(o) = g.objects.get(&self.oid) else { return };
-            if o.props.get(&FOREIGN_CLOCK_PROPERTY).is_some_and(|v| ForeignClock::is(foreign_clock.as_ref(), v)) {
-                return;
-            }
+            o.props.get(&FOREIGN_CLOCK_PROPERTY).map_or(Diff::Other, |v| ForeignClock::diff(foreign_clock.as_ref(), v))
+        };
+        let mut t = self.foreign.lock().unwrap();
+        match diff {
+            Diff::Same => return,
+            Diff::PpmOnly if t.sent.is_some_and(|at| now.saturating_duration_since(at) < FOREIGN_CLOCK_PPM_INTERVAL) => return,
+            _ => {}
         }
-        self.ncp.set_internal(self.oid, FOREIGN_CLOCK_PROPERTY, foreign_clock.map_or(Value::Null, |f| f.to_value()));
+        let value = foreign_clock.map_or(Value::Null, |f| ForeignClock { ppm: f.ppm_shown(), ..f }.to_value());
+        if self.ncp.set_internal(self.oid, FOREIGN_CLOCK_PROPERTY, value) {
+            t.sent = Some(now);
+        }
     }
 
     /// BCP-008: Inactive while the receiver is not connected / the sender not transmitting,
@@ -631,6 +718,81 @@ mod tests {
             // read only for a controller
             assert!(d.invoke(m.oid, (1, 2), &json!({ "id": { "level": 5, "index": 7 }, "value": null })).status >= 400);
         }
+    }
+
+    /// The foreignClock notifications of `m` since the last call.
+    fn foreign_changes(rx: &mut tokio::sync::broadcast::Receiver<crate::device::Change>, m: &Monitor) -> Vec<Value> {
+        let mut n = vec![];
+        while let Ok(c) = rx.try_recv() {
+            if c.oid == m.oid && c.property == FOREIGN_CLOCK_PROPERTY {
+                n.push(c.value);
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn foreign_clock_ppm_jitter_sends_nothing_and_a_ppm_move_is_throttled_a_state_change_is_not() {
+        let d = device();
+        let m = d.add_stream_monitor(Kind::Receiver, "in", "id");
+        let mut rx = d.subscribe_changes();
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let f = |ppm: f64| ForeignClock { state: FollowState::Following, ppm: Some(ppm), drops: 0, repeats: 0 };
+        m.set_foreign_clock_at(Some(f(12.34)), at(0));
+        assert_eq!(foreign_changes(&mut rx, &m), [json!({ "state": 0, "ppm": 12.3, "drops": 0, "repeats": 0 })], "quantized to 0.1 ppm");
+        // a servo's jitter below 0.05 ppm around the value, also across a step's edge, reports after reports: nothing
+        for (i, p) in [12.33, 12.36, 12.31, 12.38, 12.349, 12.351, 12.34].iter().enumerate() {
+            m.set_foreign_clock_at(Some(f(*p)), at(2000 + 250 * i as u64));
+        }
+        assert!(foreign_changes(&mut rx, &m).is_empty());
+        // a real ppm move: once now, then at most once per second (the latest value)
+        m.set_foreign_clock_at(Some(f(13.0)), at(5000));
+        assert_eq!(foreign_changes(&mut rx, &m)[0]["ppm"], json!(13.0));
+        m.set_foreign_clock_at(Some(f(13.5)), at(5250));
+        m.set_foreign_clock_at(Some(f(14.0)), at(5500));
+        assert!(foreign_changes(&mut rx, &m).is_empty(), "ppm only, within the second: held");
+        // a state change is sent at once, with the current ppm
+        m.set_foreign_clock_at(Some(ForeignClock { state: FollowState::Slipping, drops: 1, ..f(14.0) }), at(5600));
+        assert_eq!(foreign_changes(&mut rx, &m), [json!({ "state": 2, "ppm": 14.0, "drops": 1, "repeats": 0 })]);
+        m.set_foreign_clock_at(Some(ForeignClock { state: FollowState::Slipping, drops: 1, ..f(14.6) }), at(6000));
+        assert!(foreign_changes(&mut rx, &m).is_empty(), "the second counts from the last notification");
+        m.set_foreign_clock_at(Some(ForeignClock { state: FollowState::Slipping, drops: 1, ..f(14.6) }), at(6600));
+        assert_eq!(foreign_changes(&mut rx, &m)[0]["ppm"], json!(14.6));
+        // drops and null are immediate too
+        m.set_foreign_clock_at(Some(ForeignClock { state: FollowState::Slipping, drops: 2, ..f(14.6) }), at(6700));
+        m.set_foreign_clock_at(None, at(6800));
+        assert_eq!(foreign_changes(&mut rx, &m).len(), 2);
+    }
+
+    #[test]
+    fn report_foreign_clock_merges_the_slip_reason_and_clears_it_after_the_window() {
+        let d = device();
+        let m = d.add_monitor(Kind::Sender, "srt-in", "id", 2);
+        m.set_status(Domain::Connection, Status::Healthy, None);
+        let get = |i| d.invoke(m.oid, (1, 1), &json!({ "id": { "level": 4, "index": i } })).value.unwrap();
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let f = |state, drops| Some(ForeignClock { state, ppm: Some(5.0), drops, repeats: 0 });
+        // the first report's counts are the baseline
+        assert!(!m.report_foreign_clock(f(FollowState::Following, 4), at(0), Status::Healthy, &[]));
+        assert_eq!((get(11), get(12)), (json!(1), Value::Null));
+        assert!(!m.report_foreign_clock(f(FollowState::Following, 4), at(1), Status::Healthy, &["source loss"]));
+        assert_eq!((get(11), get(12)), (json!(1), json!("source loss")));
+        // a drop: degraded, the slip reason first, merged with the others
+        assert!(m.report_foreign_clock(f(FollowState::Following, 5), at(2), Status::Healthy, &["source loss"]));
+        assert_eq!((get(11), get(12)), (json!(2), json!("foreign clock slip; source loss")));
+        assert!(m.report_foreign_clock(f(FollowState::Following, 5), at(11), Status::Healthy, &[]));
+        assert_eq!(get(12), json!("foreign clock slip"));
+        // 10 s after the last slip: cleared
+        assert!(!m.report_foreign_clock(f(FollowState::Following, 5), at(12), Status::Healthy, &[]));
+        assert_eq!((get(11), get(12)), (json!(1), Value::Null));
+        // the state Slipping degrades while it lasts; a worse status of the application's own stays
+        assert!(m.report_foreign_clock(f(FollowState::Slipping, 5), at(13), Status::Unhealthy, &["decoder failed"]));
+        assert_eq!((get(11), get(12)), (json!(3), json!("foreign clock slip; decoder failed")));
+        assert!(!m.report_foreign_clock(None, at(14), Status::Healthy, &[]));
+        assert_eq!(get(11), json!(1));
+        assert_eq!(d.invoke(m.oid, (1, 1), &json!({ "id": { "level": 5, "index": 7 } })).value.unwrap(), Value::Null);
     }
 
     #[test]
