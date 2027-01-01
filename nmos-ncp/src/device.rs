@@ -363,6 +363,9 @@ impl Ncp {
     /// Invokes a method for a session's caller, waiting for the application where it decides (a
     /// matrix's `SetPoints`).
     pub async fn invoke_async(&self, oid: u64, method: (i64, i64), caller: &crate::matrix::Caller, args: &Value) -> MethodResult {
+        if caller.is_read_only() && !self.is_read_method(oid, method) {
+            return MethodResult::err(status::UNAUTHORIZED, format!("method {}m{}: this session is read only", method.0, method.1));
+        }
         // a worker's property Set goes to the application (worker.rs)
         if method == (1, 2) {
             if let Some(r) = self.set_by_application(oid, args, caller).await {

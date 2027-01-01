@@ -31,6 +31,23 @@ pub struct Caller {
     pub principal: Option<String>,
 }
 
+impl Caller {
+    /// The principal of a read-only session: it may call the methods [`Ncp::is_read_method`]
+    /// names reads (`Get*`, `Find*`) and subscribe; every other method (`Set`, a sequence's
+    /// add/remove/set, `SetPoints`, `SetMasters`, `ResetCountersAndMessages`, an edge port's lease
+    /// methods, one without a descriptor) is refused (401) before the application sees it.
+    pub const READ_ONLY: &'static str = "read-only";
+
+    /// A read-only session's caller.
+    pub fn read_only() -> Self {
+        Caller { principal: Some(Self::READ_ONLY.into()) }
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.principal.as_deref() == Some(Self::READ_ONLY)
+    }
+}
+
 /// The application's `set`: the same one its XY protocol answers with, for this caller.
 pub type SetFn = Arc<dyn Fn(Set, Caller) -> Pin<Box<dyn Future<Output = Reply> + Send>> + Send + Sync>;
 
@@ -391,6 +408,49 @@ mod tests {
         mx.publish(&grid());
         let r = ncp.invoke_async(mx.oid, (3, 2), &Caller::default(), &json!({ "points": [{ "row": "a", "column": "out", "on": false }] })).await;
         assert_eq!((r.status, r.error.as_deref()), (status::LOCKED, Some("locked at a x out")));
+    }
+
+    #[tokio::test]
+    async fn a_read_only_caller_reads_everything_and_writes_nothing() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let ncp = device();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let set = set_fn(move |s: Set, _who: Caller| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            async move { Reply { id: s.id, ok: true, version: Some(2), ..Reply::default() } }
+        });
+        let mx = ncp.add_matrix("m", "M", Some(set), None);
+        mx.publish(&grid());
+        let mon = ncp.add_plain_monitor(crate::monitor::Kind::Receiver, "slot-1", "36e0bc11-0d67-58e1-8d7e-41f1a7b4f8ae");
+        let ro = Caller::read_only();
+        assert!(ro.is_read_only() && !Caller::default().is_read_only());
+        let label = json!({ "id": { "level": 1, "index": 6 } });
+        let st = |r: MethodResult| r.status;
+        // reads
+        assert_eq!(st(ncp.invoke_async(mx.oid, (1, 1), &ro, &label).await), 200);
+        assert_eq!(st(ncp.invoke_async(mx.oid, (3, 1), &ro, &json!({})).await), 200);
+        assert_eq!(st(ncp.invoke_async(mx.oid, (3, 3), &ro, &json!({})).await), 200);
+        assert_eq!(st(ncp.invoke_async(mx.oid, (3, 4), &ro, &json!({})).await), 200);
+        assert_eq!(st(ncp.invoke_async(crate::device::ROOT_OID, (2, 1), &ro, &json!({ "recurse": true })).await), 200);
+        assert_eq!(st(ncp.invoke_async(crate::device::CLASS_MANAGER_OID, (3, 2), &ro, &json!({ "name": "NcString" })).await), 200);
+        assert_eq!(st(ncp.invoke_async(mon.oid, (4, 1), &ro, &json!({})).await), 200); // GetLostPacketCounters
+        // writes: refused before the application sees them
+        let points = json!({ "points": [{ "row": "a", "column": "out", "on": true }] });
+        assert_eq!(st(ncp.invoke_async(mx.oid, (3, 2), &ro, &points).await), status::UNAUTHORIZED);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let relabel = json!({ "id": { "level": 1, "index": 6 }, "value": "x" });
+        assert_eq!(st(ncp.invoke_async(mx.oid, (1, 2), &ro, &relabel).await), status::UNAUTHORIZED);
+        assert_eq!(st(ncp.invoke_async(mon.oid, (1, 2), &ro, &relabel).await), status::UNAUTHORIZED);
+        assert_eq!(st(ncp.invoke_async(mon.oid, (4, 3), &ro, &json!({})).await), status::UNAUTHORIZED); // ResetCountersAndMessages
+        for seq in [(1, 4), (1, 5), (1, 6)] {
+            assert_eq!(st(ncp.invoke_async(mx.oid, seq, &ro, &json!({})).await), status::UNAUTHORIZED);
+        }
+        assert_eq!(st(ncp.invoke_async(mx.oid, (3, 5), &ro, &json!({})).await), status::UNAUTHORIZED); // SetMasters
+        assert_eq!(st(ncp.invoke_async(999, (1, 1), &ro, &label).await), status::BAD_OID);
+        // another caller still writes
+        assert_eq!(st(ncp.invoke_async(mx.oid, (3, 2), &Caller { principal: Some("admin".into()) }, &points).await), 200);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
