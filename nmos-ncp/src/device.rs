@@ -25,6 +25,9 @@ pub const CLASS_MATRIX: &[i64] = &[1, 2, 0, 1];
 /// Mordor Audio's monitors with per-channel audio presence and peaks (spec/vendor).
 pub const CLASS_AUDIO_RECEIVER_MONITOR: &[i64] = &[1, 2, 2, 1, 0, 1];
 pub const CLASS_AUDIO_SENDER_MONITOR: &[i64] = &[1, 2, 2, 2, 0, 1];
+/// W-983 E4: a monitor for a stream that isn't audio, with foreignClock (5p7) only.
+pub const CLASS_STREAM_RECEIVER_MONITOR: &[i64] = &[1, 2, 2, 1, 0, 2];
+pub const CLASS_STREAM_SENDER_MONITOR: &[i64] = &[1, 2, 2, 2, 0, 2];
 
 /// `NcMethodStatus`.
 pub mod status {

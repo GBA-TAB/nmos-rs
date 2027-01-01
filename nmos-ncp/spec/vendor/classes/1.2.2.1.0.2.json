@@ -1,0 +1,31 @@
+{
+  "description": "A receiver monitor (BCP-008-01) for a stream that isn't audio (video, data, any RTP), with the house extensions: foreignClock",
+  "classId": [
+    1,
+    2,
+    2,
+    1,
+    0,
+    2
+  ],
+  "name": "MaStreamReceiverMonitor",
+  "fixedRole": null,
+  "properties": [
+    {
+      "description": "W-983 E4: how this leg's edge follows a source on a foreign clock (house extension, MS-05-02 modelled); null when the leg has no foreign clock (a plant-locked source, or no edge here). Notified on a change",
+      "id": {
+        "level": 5,
+        "index": 7
+      },
+      "name": "foreignClock",
+      "typeName": "MaForeignClock",
+      "isReadOnly": true,
+      "isNullable": true,
+      "isSequence": false,
+      "isDeprecated": false,
+      "constraints": null
+    }
+  ],
+  "methods": [],
+  "events": []
+}

@@ -2,9 +2,68 @@
 //! (BCP-008-02), linked to it by its touchpoint, with our per-channel audio presence and peaks
 //! (spec/vendor). The application sets statuses; the monitor keeps the messages, the transition
 //! counters and `overallStatus` (the worst domain status) as BCP-008 asks.
+//!
+//! A leg whose edge follows a source on another clock than the plant's (W-983 E4) also reports
+//! `foreignClock` (5p7, an `MaForeignClock`; [`Monitor::set_foreign_clock`]) on the audio monitors
+//! and on the stream monitors ([`Ncp::add_stream_monitor`]); synchronization stays NotUsed for the
+//! source side, and a slip degrades the monitor's status with the reason [`FOREIGN_CLOCK_SLIP`].
 use serde_json::{Value, json};
 
-use crate::device::{CLASS_AUDIO_RECEIVER_MONITOR, CLASS_AUDIO_SENDER_MONITOR, CLASS_RECEIVER_MONITOR, CLASS_SENDER_MONITOR, Ncp, Object};
+use crate::device::{
+    CLASS_AUDIO_RECEIVER_MONITOR, CLASS_AUDIO_SENDER_MONITOR, CLASS_RECEIVER_MONITOR, CLASS_SENDER_MONITOR, CLASS_STREAM_RECEIVER_MONITOR, CLASS_STREAM_SENDER_MONITOR, Ncp,
+    Object,
+};
+
+/// `foreignClock` (W-983 E4), the same id on every Ma monitor class.
+pub const FOREIGN_CLOCK_PROPERTY: (i64, i64) = (5, 7);
+/// W-983 E4: the reason a foreign-clock slip lists in the status it degrades (PartiallyHealthy).
+pub const FOREIGN_CLOCK_SLIP: &str = "foreign clock slip";
+
+/// `MaForeignClockState`: how an edge follows a source on another clock than the plant's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum FollowState {
+    /// Tracking the source: its drift corrected, no slip in the last 10 s.
+    Following = 0,
+    /// No source to follow (no input, or buffering after a dry spell): the correction is held.
+    Holding = 1,
+    /// A drop or repeat in the last 10 s, or the correction out of range.
+    Slipping = 2,
+}
+
+/// `MaForeignClock` (W-983 E4): `foreignClock { state, ppm, drops, repeats }`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ForeignClock {
+    pub state: FollowState,
+    /// The source's clock against the plant's, ppm (positive: the source runs fast); None while
+    /// not known yet (a value that isn't finite is published as null too).
+    pub ppm: Option<f64>,
+    /// Slips that dropped source time, since the edge started.
+    pub drops: u64,
+    /// Slips that repeated or inserted time, since the edge started.
+    pub repeats: u64,
+}
+
+impl ForeignClock {
+    /// The `MaForeignClock` value as the monitor serves it.
+    pub fn to_value(&self) -> Value {
+        json!({ "state": self.state as u8, "ppm": self.ppm.filter(|p| p.is_finite()), "drops": self.drops, "repeats": self.repeats })
+    }
+
+    /// `value` (a stored `MaForeignClock`, or null for None) already says this, without building one.
+    fn is(this: Option<&ForeignClock>, value: &Value) -> bool {
+        match this {
+            None => value.is_null(),
+            Some(f) => {
+                value.is_object()
+                    && value["state"].as_u64() == Some(f.state as u64)
+                    && value["ppm"].as_f64() == f.ppm.filter(|p| p.is_finite())
+                    && value["drops"].as_u64() == Some(f.drops)
+                    && value["repeats"].as_u64() == Some(f.repeats)
+            }
+        }
+    }
+}
 
 /// `NcOverallStatus` / `NcStreamStatus` / `NcEssenceStatus` / `NcConnectionStatus` /
 /// `NcTransmissionStatus` / `NcSynchronizationStatus` (NotUsed = Inactive): one scale.
@@ -68,37 +127,56 @@ pub struct Counter {
     pub description: String,
 }
 
+/// A monitor's class: which level-5 setters do something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ext {
+    /// NcReceiverMonitor / NcSenderMonitor: no level 5, its level-5 setters do nothing.
+    Plain,
+    /// MaStream*Monitor: foreignClock only.
+    Stream,
+    /// MaAudio*Monitor: presence, peaks, clock, foreignClock.
+    Audio,
+}
+
 /// A monitor in a device; cheap to clone, removed with [`Monitor::remove`].
 #[derive(Clone)]
 pub struct Monitor {
     ncp: Ncp,
     pub oid: u64,
     pub kind: Kind,
-    /// An audio monitor (MaAudio*Monitor, level 5: presence, peaks, clock); false for a plain
-    /// NcReceiverMonitor / NcSenderMonitor, whose level-5 setters do nothing.
-    audio: bool,
+    ext: Ext,
 }
 
 impl Ncp {
     /// A monitor for an IS-04 receiver (`kind` Receiver) or sender, `role` unique in the device
     /// (e.g. "s03-in"), carrying `channels` audio channels.
     pub fn add_monitor(&self, kind: Kind, role: &str, resource_id: &str, channels: usize) -> Monitor {
-        self.add_monitor_of(kind, role, resource_id, Some(channels))
+        self.add_monitor_of(kind, role, resource_id, Ext::Audio, channels)
     }
 
     /// A plain BCP-008 monitor (NcReceiverMonitor 1.2.2.1 / NcSenderMonitor 1.2.2.2, no audio
-    /// extension): for a stream that isn't audio (video, data). `set_channels` and
-    /// `set_clock_detail` do nothing on it.
+    /// extension): for a stream that isn't audio (video, data). `set_channels`,
+    /// `set_clock_detail` and `set_foreign_clock` do nothing on it.
     pub fn add_plain_monitor(&self, kind: Kind, role: &str, resource_id: &str) -> Monitor {
-        self.add_monitor_of(kind, role, resource_id, None)
+        self.add_monitor_of(kind, role, resource_id, Ext::Plain, 0)
     }
 
-    fn add_monitor_of(&self, kind: Kind, role: &str, resource_id: &str, channels: Option<usize>) -> Monitor {
-        let (class, resource_type) = match (kind, channels.is_some()) {
-            (Kind::Receiver, true) => (CLASS_AUDIO_RECEIVER_MONITOR, "receiver"),
-            (Kind::Sender, true) => (CLASS_AUDIO_SENDER_MONITOR, "sender"),
-            (Kind::Receiver, false) => (CLASS_RECEIVER_MONITOR, "receiver"),
-            (Kind::Sender, false) => (CLASS_SENDER_MONITOR, "sender"),
+    /// A monitor for a stream that isn't audio (video, data, any RTP) on a leg that may follow a
+    /// foreign clock (W-983 E4): MaStreamReceiverMonitor 1.2.2.1.0.2 / MaStreamSenderMonitor
+    /// 1.2.2.2.0.2, BCP-008 plus `foreignClock` (5p7, [`Monitor::set_foreign_clock`]);
+    /// `set_channels` and `set_clock_detail` do nothing on it.
+    pub fn add_stream_monitor(&self, kind: Kind, role: &str, resource_id: &str) -> Monitor {
+        self.add_monitor_of(kind, role, resource_id, Ext::Stream, 0)
+    }
+
+    fn add_monitor_of(&self, kind: Kind, role: &str, resource_id: &str, ext: Ext, channels: usize) -> Monitor {
+        let (class, resource_type) = match (kind, ext) {
+            (Kind::Receiver, Ext::Audio) => (CLASS_AUDIO_RECEIVER_MONITOR, "receiver"),
+            (Kind::Sender, Ext::Audio) => (CLASS_AUDIO_SENDER_MONITOR, "sender"),
+            (Kind::Receiver, Ext::Stream) => (CLASS_STREAM_RECEIVER_MONITOR, "receiver"),
+            (Kind::Sender, Ext::Stream) => (CLASS_STREAM_SENDER_MONITOR, "sender"),
+            (Kind::Receiver, Ext::Plain) => (CLASS_RECEIVER_MONITOR, "receiver"),
+            (Kind::Sender, Ext::Plain) => (CLASS_SENDER_MONITOR, "sender"),
         };
         let mut props = std::collections::BTreeMap::new();
         props.insert((2, 1), json!(true)); // NcWorker.enabled
@@ -117,13 +195,16 @@ impl Ncp {
         }
         props.insert((4, 10), Value::Null); // synchronizationSourceId
         props.insert((4, 14), json!(true)); // autoResetCountersAndMessages
-        if let Some(channels) = channels {
+        if ext == Ext::Audio {
             props.insert((5, 1), json!(vec![false; channels]));
             props.insert((5, 2), json!(vec![-128; channels]));
             props.insert((5, 3), json!(-60.0));
             props.insert((5, 4), json!(2000));
             props.insert((5, 5), json!(channels));
             props.insert((5, 6), Value::Null); // clock (MaClockStatus)
+        }
+        if ext != Ext::Plain {
+            props.insert(FOREIGN_CLOCK_PROPERTY, Value::Null); // foreignClock (MaForeignClock)
         }
         let o = Object {
             class_id: class.to_vec(),
@@ -142,7 +223,7 @@ impl Ncp {
         };
         let oid = self.add_object(o);
         self.update_health();
-        Monitor { ncp: self.clone(), oid, kind, audio: channels.is_some() }
+        Monitor { ncp: self.clone(), oid, kind, ext }
     }
 }
 
@@ -220,10 +301,30 @@ impl Monitor {
     /// The clock's detail (`clock`, 5p6, an `MaClockStatus`; `mxl_function::clock::Poll::detail`),
     /// or null on a leg that doesn't use the clock.
     pub fn set_clock_detail(&self, detail: Option<&Value>) {
-        if !self.audio {
+        if self.ext != Ext::Audio {
             return;
         }
         self.ncp.set_internal(self.oid, (5, 6), detail.cloned().unwrap_or(Value::Null));
+    }
+
+    /// W-983 E4: how this leg's edge follows a source on a foreign clock (`foreignClock`, 5p7, an
+    /// `MaForeignClock`), or None (null) when the leg has no foreign clock. Call it on every
+    /// report: an unchanged value costs a compare under the device lock (nothing built, nothing
+    /// sent); a change is one PropertyChanged. The status a slip degrades, with the reason
+    /// [`FOREIGN_CLOCK_SLIP`], is the application's [`Monitor::set_status`]. Does nothing on a
+    /// plain monitor.
+    pub fn set_foreign_clock(&self, foreign_clock: Option<ForeignClock>) {
+        if self.ext == Ext::Plain {
+            return;
+        }
+        {
+            let g = self.ncp.inner.lock().unwrap();
+            let Some(o) = g.objects.get(&self.oid) else { return };
+            if o.props.get(&FOREIGN_CLOCK_PROPERTY).is_some_and(|v| ForeignClock::is(foreign_clock.as_ref(), v)) {
+                return;
+            }
+        }
+        self.ncp.set_internal(self.oid, FOREIGN_CLOCK_PROPERTY, foreign_clock.map_or(Value::Null, |f| f.to_value()));
     }
 
     /// BCP-008: Inactive while the receiver is not connected / the sender not transmitting,
@@ -255,7 +356,7 @@ impl Monitor {
 
     /// The per-channel presence and peaks (our extension); notified only when they change.
     pub fn set_channels(&self, presence: &[bool], peak_db: &[i16]) {
-        if !self.audio {
+        if self.ext != Ext::Audio {
             return;
         }
         self.ncp.set_internal(self.oid, (5, 1), json!(presence));
@@ -467,6 +568,86 @@ mod tests {
         assert_eq!((get((4, 7)), get((4, 8)), get((4, 9)), get((4, 10))), (json!(2), json!("grandmaster changed"), json!(1), json!("64-9d-99-ff-fe-35-84-68")));
         m.set_clock(Status::PartiallyHealthy, Some("clock in holdover"), None);
         assert_eq!((get((4, 9)), get((4, 10))), (json!(1), Value::Null));
+    }
+
+    #[test]
+    fn the_class_manager_describes_foreign_clock_on_every_ma_monitor() {
+        use crate::device::CLASS_MANAGER_OID;
+        let d = device();
+        for id in [json!([1, 2, 2, 1, 0, 1]), json!([1, 2, 2, 2, 0, 1]), json!([1, 2, 2, 1, 0, 2]), json!([1, 2, 2, 2, 0, 2])] {
+            let c = d.invoke(CLASS_MANAGER_OID, (3, 1), &json!({ "classId": id, "includeInherited": true })).value.unwrap();
+            let p = c["properties"].as_array().unwrap().iter().find(|p| p["name"] == "foreignClock").unwrap_or_else(|| panic!("{id}: no foreignClock"));
+            assert_eq!((&p["id"], &p["typeName"], &p["isNullable"], &p["isReadOnly"]), (&json!({ "level": 5, "index": 7 }), &json!("MaForeignClock"), &json!(true), &json!(true)), "{id}");
+            // the BCP-008 base is there too
+            assert!(c["properties"].as_array().unwrap().iter().any(|p| p["name"] == "overallStatus"), "{id}");
+        }
+        let names = |c: &Value| c["name"].clone();
+        assert_eq!(names(&d.invoke(CLASS_MANAGER_OID, (3, 1), &json!({ "classId": [1, 2, 2, 1, 0, 2] })).value.unwrap()), "MaStreamReceiverMonitor");
+        assert_eq!(names(&d.invoke(CLASS_MANAGER_OID, (3, 1), &json!({ "classId": [1, 2, 2, 2, 0, 2] })).value.unwrap()), "MaStreamSenderMonitor");
+        let t = d.invoke(CLASS_MANAGER_OID, (3, 2), &json!({ "name": "MaForeignClock" })).value.unwrap();
+        let fields: Vec<_> = t["fields"].as_array().unwrap().iter().map(|f| (f["name"].as_str().unwrap(), f["typeName"].as_str().unwrap(), f["isNullable"].as_bool().unwrap())).collect();
+        assert_eq!(fields, [("state", "MaForeignClockState", false), ("ppm", "NcFloat64", true), ("drops", "NcUint64", false), ("repeats", "NcUint64", false)]);
+        let e = d.invoke(CLASS_MANAGER_OID, (3, 2), &json!({ "name": "MaForeignClockState" })).value.unwrap();
+        let items: Vec<_> = e["items"].as_array().unwrap().iter().map(|i| (i["name"].as_str().unwrap(), i["value"].as_u64().unwrap())).collect();
+        assert_eq!(items, [("Following", FollowState::Following as u64), ("Holding", FollowState::Holding as u64), ("Slipping", FollowState::Slipping as u64)]);
+    }
+
+    #[test]
+    fn foreign_clock_reads_null_then_the_value_and_notifies_only_a_change() {
+        let d = device();
+        for m in [d.add_monitor(Kind::Receiver, "srt-in", "id-a", 2), d.add_stream_monitor(Kind::Sender, "rx.video", "id-b")] {
+            let get = || d.invoke(m.oid, (1, 1), &json!({ "id": { "level": 5, "index": 7 } })).value.unwrap();
+            assert_eq!(get(), Value::Null);
+            let mut changes = d.subscribe_changes();
+            let mut notified = || {
+                let mut n = vec![];
+                while let Ok(c) = changes.try_recv() {
+                    if c.oid == m.oid && c.property == FOREIGN_CLOCK_PROPERTY {
+                        n.push(c.value);
+                    }
+                }
+                n
+            };
+            let f = ForeignClock { state: FollowState::Following, ppm: Some(-12.5), drops: 0, repeats: 0 };
+            m.set_foreign_clock(Some(f));
+            let want = json!({ "state": 0, "ppm": -12.5, "drops": 0, "repeats": 0 });
+            assert_eq!(get(), want);
+            assert_eq!(notified(), [want]);
+            m.set_foreign_clock(Some(f));
+            m.set_foreign_clock(Some(f));
+            assert!(notified().is_empty(), "unchanged: nothing sent");
+            let g = ForeignClock { state: FollowState::Slipping, drops: 1, ..f };
+            m.set_foreign_clock(Some(g));
+            assert_eq!(notified(), [json!({ "state": 2, "ppm": -12.5, "drops": 1, "repeats": 0 })]);
+            // ppm not known yet, or not finite: null
+            let h = ForeignClock { state: FollowState::Holding, ppm: None, ..g };
+            m.set_foreign_clock(Some(h));
+            m.set_foreign_clock(Some(ForeignClock { ppm: Some(f64::NAN), ..h }));
+            assert_eq!(notified(), [json!({ "state": 1, "ppm": null, "drops": 1, "repeats": 0 })]);
+            m.set_foreign_clock(None);
+            m.set_foreign_clock(None);
+            assert_eq!(get(), Value::Null);
+            assert_eq!(notified(), [Value::Null]);
+            // read only for a controller
+            assert!(d.invoke(m.oid, (1, 2), &json!({ "id": { "level": 5, "index": 7 }, "value": null })).status >= 400);
+        }
+    }
+
+    #[test]
+    fn a_stream_monitor_has_foreign_clock_and_no_audio_a_plain_one_neither() {
+        let d = device();
+        let s = d.add_stream_monitor(Kind::Receiver, "v-in", "id-v");
+        let p = d.add_plain_monitor(Kind::Receiver, "p-in", "id-p");
+        let get = |oid, l, i| d.invoke(oid, (1, 1), &json!({ "id": { "level": l, "index": i } }));
+        assert_eq!(get(s.oid, 1, 1).value, Some(json!([1, 2, 2, 1, 0, 2])));
+        s.set_channels(&[true], &[-6]);
+        assert!(get(s.oid, 5, 1).status >= 400, "no presence on a stream monitor");
+        let f = ForeignClock { state: FollowState::Following, ppm: Some(3.0), drops: 0, repeats: 0 };
+        p.set_foreign_clock(Some(f));
+        assert!(get(p.oid, 5, 7).status >= 400, "no foreignClock on a plain monitor");
+        // a stream monitor is found as a BCP-008 receiver monitor
+        let found = d.invoke(crate::device::ROOT_OID, (2, 4), &json!({ "classId": [1, 2, 2, 1], "includeDerived": true, "recurse": true })).value.unwrap();
+        assert_eq!(found.as_array().unwrap().len(), 2);
     }
 
     #[test]

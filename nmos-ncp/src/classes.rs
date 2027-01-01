@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn every_type_a_class_names_is_known() {
         let r = registry();
-        for id in [vec![1, 2, 2, 1, 0, 1], vec![1, 2, 2, 2, 0, 1], vec![1, 2, 2, 0, 4]] {
+        for id in [vec![1, 2, 2, 1, 0, 1], vec![1, 2, 2, 2, 0, 1], vec![1, 2, 2, 1, 0, 2], vec![1, 2, 2, 2, 0, 2], vec![1, 2, 2, 0, 4]] {
             let d = r.class_descriptor(&id, true).unwrap();
             for p in d["properties"].as_array().unwrap() {
                 let t = p["typeName"].as_str().unwrap_or("");
@@ -203,6 +203,13 @@ mod tests {
             }
         }
         assert_eq!(r.property(&[1, 2, 2, 2, 0, 1], 5, 6).unwrap()["typeName"], "MaClockStatus");
+        for id in [[1, 2, 2, 1, 0, 1], [1, 2, 2, 2, 0, 1], [1, 2, 2, 1, 0, 2], [1, 2, 2, 2, 0, 2]] {
+            assert_eq!(r.property(&id, 5, 7).unwrap()["typeName"], "MaForeignClock", "{id:?}");
+        }
+        // a struct's field types are known too
+        for f in r.datatype_descriptor("MaForeignClock", true).unwrap()["fields"].as_array().unwrap() {
+            assert!(r.datatype_descriptor(f["typeName"].as_str().unwrap(), false).is_some(), "{}", f["name"]);
+        }
     }
 
     #[test]

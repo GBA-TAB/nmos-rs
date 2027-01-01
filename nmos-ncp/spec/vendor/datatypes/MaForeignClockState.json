@@ -1,0 +1,23 @@
+{
+  "description": "How an edge follows a source on another clock than the plant's (W-983 E4)",
+  "name": "MaForeignClockState",
+  "type": 3,
+  "items": [
+    {
+      "description": "Tracking the source: its drift corrected (resampler or frame sync), no slip in the last 10 s",
+      "name": "Following",
+      "value": 0
+    },
+    {
+      "description": "No source to follow (no input, or buffering after a dry spell): the correction is held",
+      "name": "Holding",
+      "value": 1
+    },
+    {
+      "description": "A drop or repeat in the last 10 s, or the correction (fill) out of range: the monitor is degraded with the reason \"foreign clock slip\"",
+      "name": "Slipping",
+      "value": 2
+    }
+  ],
+  "constraints": null
+}
