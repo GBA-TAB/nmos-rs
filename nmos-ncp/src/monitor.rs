@@ -62,7 +62,9 @@ impl ForeignClock {
 
     /// The ppm as published: finite, in [`FOREIGN_CLOCK_PPM_STEP`]s.
     fn ppm_shown(&self) -> Option<f64> {
-        self.ppm.filter(|p| p.is_finite()).map(|p| (p / FOREIGN_CLOCK_PPM_STEP).round() * FOREIGN_CLOCK_PPM_STEP)
+        // steps per ppm, divided (not multiplied by 0.1): 146 / 10 is 14.6, 146 * 0.1 is 14.600000000000001
+        let per_ppm = (1.0 / FOREIGN_CLOCK_PPM_STEP).round();
+        self.ppm.filter(|p| p.is_finite()).map(|p| (p * per_ppm).round() / per_ppm)
     }
 
     /// How this differs from `value` (a stored `MaForeignClock`, or null for None), without building one.
