@@ -22,7 +22,9 @@ pub const CLASSES: &[&str] = &[
     include_str!("../spec/vendor/classes/1.2.2.0.9.json"),
     include_str!("../spec/vendor/classes/1.2.2.0.10.json"),
     include_str!("../spec/vendor/classes/1.2.2.1.0.1.json"),
+    include_str!("../spec/vendor/classes/1.2.2.1.0.2.json"),
     include_str!("../spec/vendor/classes/1.2.2.2.0.1.json"),
+    include_str!("../spec/vendor/classes/1.2.2.2.0.2.json"),
 ];
 
 pub const DATATYPES: &[&str] = &[
@@ -101,6 +103,8 @@ pub const DATATYPES: &[&str] = &[
     include_str!("../spec/vendor/datatypes/MaChainStageWanted.json"),
     include_str!("../spec/vendor/datatypes/MaChannelRef.json"),
     include_str!("../spec/vendor/datatypes/MaEdgePortType.json"),
+    include_str!("../spec/vendor/datatypes/MaForeignClock.json"),
+    include_str!("../spec/vendor/datatypes/MaForeignClockState.json"),
     include_str!("../spec/vendor/datatypes/MaMatrixChannelPair.json"),
     include_str!("../spec/vendor/datatypes/MaMatrixColumn.json"),
     include_str!("../spec/vendor/datatypes/MaMatrixColumnKind.json"),

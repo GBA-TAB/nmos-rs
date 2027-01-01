@@ -35,7 +35,7 @@ pub use device::{DeviceInfo, MethodResult, Ncp, SessionStats};
 pub use edge::{ChannelRef, EdgePort, EdgePortInfo, PeerReport};
 pub use matrix::{Caller, MatrixObject, SetFn, set_fn};
 pub use panel::{Banks, Cause, Fader, FadersInfo, Law, Meter, MeterScale, MetersInfo, PanelFaders, PanelMeters, PanelWrite, PanelWriteFn, panel_write_fn};
-pub use monitor::{ChannelReporter, Counter, Domain, Kind, LinkStatus, Monitor, Status, touchpoint};
+pub use monitor::{ChannelReporter, Counter, Domain, FOREIGN_CLOCK_PROPERTY, FOREIGN_CLOCK_SLIP, FollowState, ForeignClock, Kind, LinkStatus, Monitor, Status, touchpoint};
 pub use presence::Presence;
 pub use worker::{MethodCall, MethodFn, PropertySet, PropertySetFn, Worker, method_fn, number_constraint, property_set_fn};
 pub use writers::WriterPolicy;

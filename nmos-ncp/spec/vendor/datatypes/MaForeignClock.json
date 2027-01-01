@@ -1,0 +1,41 @@
+{
+  "description": "The follow state of an edge that takes a source on another clock into the plant (W-983 E4; the monitor's synchronization stays NotUsed for the source side)",
+  "name": "MaForeignClock",
+  "type": 2,
+  "constraints": null,
+  "parentType": null,
+  "fields": [
+    {
+      "name": "state",
+      "typeName": "MaForeignClockState",
+      "isNullable": false,
+      "isSequence": false,
+      "description": "following, holding or slipping",
+      "constraints": null
+    },
+    {
+      "name": "ppm",
+      "typeName": "NcFloat64",
+      "isNullable": true,
+      "isSequence": false,
+      "description": "The source's clock against the plant's, ppm (positive: the source runs fast); null while not known yet",
+      "constraints": null
+    },
+    {
+      "name": "drops",
+      "typeName": "NcUint64",
+      "isNullable": false,
+      "isSequence": false,
+      "description": "Slips that dropped source time (a backlog or an overflow dropped, a re-anchor forward), since the edge started",
+      "constraints": null
+    },
+    {
+      "name": "repeats",
+      "typeName": "NcUint64",
+      "isNullable": false,
+      "isSequence": false,
+      "description": "Slips that repeated or inserted time (a re-anchor backward, a frame repeated), since the edge started",
+      "constraints": null
+    }
+  ]
+}
